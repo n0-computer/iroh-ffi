@@ -79,6 +79,11 @@ jobs:
           - host: '["self-hosted","macOS","ARM64"]'
             target: aarch64-apple-darwin
             build: yarn build --target aarch64-apple-darwin
+          # Intel macOS: cross-compiled on the arm64 runner (no Intel mac
+          # runners); tested under Rosetta in test-macOS-windows-binding.
+          - host: '["self-hosted","macOS","ARM64"]'
+            target: x86_64-apple-darwin
+            build: yarn build --target x86_64-apple-darwin
           - host: '["self-hosted","linux","X64"]'
             target: aarch64-unknown-linux-gnu
             setup: |
@@ -215,6 +220,8 @@ jobs:
         settings:
           - host: '["windows-latest"]'
             target: x86_64-pc-windows-msvc
+          - host: '["self-hosted","macOS","ARM64"]'
+            target: x86_64-apple-darwin
         node:
           - '24'
           - '26'
@@ -224,11 +231,19 @@ jobs:
         working-directory: ./iroh-js
     steps:
       - uses: actions/checkout@v5
+      - name: Check Rosetta
+        # The x64 node used to test x86_64-apple-darwin runs under Rosetta on
+        # the arm64 runner; fail loudly if the runner doesn't have it.
+        if: matrix.settings.target == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true || { echo "::error::Rosetta 2 is not installed on this runner (softwareupdate --install-rosetta --agree-to-license)"; exit 1; }
       - name: Setup node
         uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
           architecture: x64
+      - name: Verify node arch
+        run: node -p "process.platform + '-' + process.arch"
+        shell: bash
       - name: Enable corepack (yarn)
         run: npm install -g corepack --force && corepack enable
         shell: bash
