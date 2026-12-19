@@ -29,11 +29,13 @@ export declare class Connection {
   openBi(): Promise<BiStream>
   acceptBi(): Promise<BiStream>
   readDatagram(): Promise<Array<number>>
+  /** Like `readDatagram`, but returns a `Buffer` instead of a `number[]`. */
+  readDatagramBuffer(): Promise<Buffer>
   closed(): Promise<string>
   closeReason(): string | null
   close(errorCode: bigint, reason: Array<number>): void
-  sendDatagram(data: Array<number>): void
-  sendDatagramWait(data: Array<number>): Promise<void>
+  sendDatagram(data: Uint8Array | Array<number>): void
+  sendDatagramWait(data: Uint8Array | Array<number>): Promise<void>
   maxDatagramSize(): number | null
   datagramSendBufferSpace(): number
   stableId(): number
@@ -202,6 +204,15 @@ export declare class RecvStream {
   read(sizeLimit: number): Promise<Array<number>>
   readExact(size: number): Promise<Array<number>>
   readToEnd(sizeLimit: number): Promise<Array<number>>
+  /**
+   * Like `read`, but returns a `Buffer` instead of a `number[]`.
+   * Empty at the end of the stream.
+   */
+  readBuffer(sizeLimit: number): Promise<Buffer>
+  /** Like `readExact`, but returns a `Buffer` instead of a `number[]`. */
+  readExactBuffer(size: number): Promise<Buffer>
+  /** Like `readToEnd`, but returns a `Buffer` instead of a `number[]`. */
+  readToEndBuffer(sizeLimit: number): Promise<Buffer>
   id(): Promise<string>
   bytesRead(): Promise<number>
   stop(errorCode: bigint): Promise<void>
@@ -266,8 +277,8 @@ export declare class SecretKey {
 
 /** The outgoing half of a QUIC stream. */
 export declare class SendStream {
-  write(buf: Array<number>): Promise<number>
-  writeAll(buf: Array<number>): Promise<void>
+  write(buf: Uint8Array | Array<number>): Promise<number>
+  writeAll(buf: Uint8Array | Array<number>): Promise<void>
   finish(): Promise<void>
   reset(errorCode: bigint): Promise<void>
   setPriority(p: number): Promise<void>

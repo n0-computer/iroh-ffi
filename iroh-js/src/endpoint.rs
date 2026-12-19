@@ -7,6 +7,15 @@ use tokio::sync::Mutex;
 
 use crate::{EndpointAddr, RelayMode, SecretKey, WatchHandle, path, watch};
 
+/// Bytes from JS: a `Uint8Array` (including `Buffer`), read without the per-element
+/// conversion a `number[]` needs, or a `number[]` for backwards compatibility.
+fn bytes_of(buf: &Either<Uint8Array, Vec<u8>>) -> &[u8] {
+    match buf {
+        Either::A(a) => a,
+        Either::B(b) => b,
+    }
+}
+
 /// A mutable handle to an endpoint builder.
 ///
 /// Mirrors the uniffi `EndpointBuilder`. A "preset" in JS is simply any
@@ -741,6 +750,17 @@ impl Connection {
         Ok(res.to_vec())
     }
 
+    /// Like `readDatagram`, but returns a `Buffer` instead of a `number[]`.
+    #[napi]
+    pub async fn read_datagram_buffer(&self) -> Result<Buffer> {
+        let res = self
+            .0
+            .read_datagram()
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Ok(Vec::from(res).into())
+    }
+
     #[napi]
     pub async fn closed(&self) -> String {
         self.0.closed().await.to_string()
@@ -760,15 +780,16 @@ impl Connection {
     }
 
     #[napi]
-    pub fn send_datagram(&self, data: Vec<u8>) -> Result<()> {
+    pub fn send_datagram(&self, data: Either<Uint8Array, Vec<u8>>) -> Result<()> {
         self.0
-            .send_datagram(data.into())
+            .send_datagram(bytes_of(&data).to_vec().into())
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(())
     }
 
     #[napi]
-    pub async fn send_datagram_wait(&self, data: Vec<u8>) -> Result<()> {
+    pub async fn send_datagram_wait(&self, data: Either<Uint8Array, Vec<u8>>) -> Result<()> {
+        let data = bytes_of(&data).to_vec();
         self.0
             .send_datagram_wait(data.into())
             .await
@@ -887,16 +908,19 @@ impl SendStream {
 #[napi]
 impl SendStream {
     #[napi]
-    pub async fn write(&self, buf: Vec<u8>) -> Result<i64> {
+    pub async fn write(&self, buf: Either<Uint8Array, Vec<u8>>) -> Result<i64> {
         let mut s = self.0.lock().await;
-        let n = s.write(&buf).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let n = s
+            .write(bytes_of(&buf))
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(n as i64)
     }
 
     #[napi]
-    pub async fn write_all(&self, buf: Vec<u8>) -> Result<()> {
+    pub async fn write_all(&self, buf: Either<Uint8Array, Vec<u8>>) -> Result<()> {
         let mut s = self.0.lock().await;
-        s.write_all(&buf)
+        s.write_all(bytes_of(&buf))
             .await
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(())
@@ -992,6 +1016,40 @@ impl RecvStream {
             .await
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(res)
+    }
+
+    /// Like `read`, but returns a `Buffer` instead of a `number[]`.
+    /// Empty at the end of the stream.
+    #[napi]
+    pub async fn read_buffer(&self, size_limit: u32) -> Result<Buffer> {
+        let mut r = self.0.lock().await;
+        let chunk = r
+            .read_chunk(size_limit as usize)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Ok(chunk.map(Vec::from).unwrap_or_default().into())
+    }
+
+    /// Like `readExact`, but returns a `Buffer` instead of a `number[]`.
+    #[napi]
+    pub async fn read_exact_buffer(&self, size: u32) -> Result<Buffer> {
+        let mut buf = vec![0u8; size as usize];
+        let mut r = self.0.lock().await;
+        r.read_exact(&mut buf)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Ok(buf.into())
+    }
+
+    /// Like `readToEnd`, but returns a `Buffer` instead of a `number[]`.
+    #[napi]
+    pub async fn read_to_end_buffer(&self, size_limit: u32) -> Result<Buffer> {
+        let mut r = self.0.lock().await;
+        let res = r
+            .read_to_end(size_limit as usize)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Ok(res.into())
     }
 
     #[napi]

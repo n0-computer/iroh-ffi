@@ -129,6 +129,51 @@ suite('endpoint', () => {
     await server.close()
   })
 
+  test('Uint8Array writes and Buffer reads', async () => {
+    const server = await bindServer()
+    const serverAddr = server.addr()
+
+    const serverTask = (async () => {
+      const incoming = await server.acceptNext()
+      const conn = await (await incoming.accept()).connect()
+      const bi = await conn.acceptBi()
+      const head = await bi.recv.readExactBuffer(5)
+      assert.ok(Buffer.isBuffer(head))
+      const rest = await bi.recv.readToEndBuffer(64)
+      assert.ok(Buffer.isBuffer(rest))
+      await bi.send.writeAll(Buffer.concat([head, rest]))
+      await bi.send.finish()
+      const dg = await conn.readDatagramBuffer()
+      assert.ok(Buffer.isBuffer(dg))
+      await conn.sendDatagramWait(dg)
+      await conn.closed()
+    })()
+
+    const client = await bindClient()
+    const conn = await client.connect(serverAddr, ALPN)
+    const bi = await conn.openBi()
+    await bi.send.writeAll(new TextEncoder().encode('hello '))
+    await bi.send.write(Buffer.from('iroh'))
+    await bi.send.finish()
+    const chunks = []
+    for (;;) {
+      const chunk = await bi.recv.readBuffer(4)
+      assert.ok(Buffer.isBuffer(chunk))
+      assert.ok(chunk.length <= 4)
+      if (chunk.length === 0) break
+      chunks.push(chunk)
+    }
+    assert.equal(Buffer.concat(chunks).toString('utf8'), 'hello iroh')
+
+    conn.sendDatagram(new Uint8Array([1, 2, 3]))
+    const pong = await conn.readDatagramBuffer()
+    assert.deepEqual([...pong], [1, 2, 3])
+
+    conn.close(0n, Array.from(Buffer.from('bye')))
+    await serverTask
+    await client.close()
+    await server.close()
+  })
   // Regression: stopped() must not hold the stream lock across its await.
   test('SendStream.stopped() does not block concurrent writeAll', async () => {
     const server = await bindServer()
