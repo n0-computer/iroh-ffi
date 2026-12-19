@@ -51,7 +51,7 @@
     "build:debug": "napi build --platform",
     "docs": "typedoc",
     "prepublishOnly": "napi pre-publish -t npm --no-gh-release",
-    "test": "node --test test/*.mjs",
+    "test": "node --test --test-timeout=120000 test/*.mjs",
     "version": "napi version"
   },
   "packageManager": "yarn@1.22.22",
