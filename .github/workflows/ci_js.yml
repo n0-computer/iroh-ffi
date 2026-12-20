@@ -443,8 +443,10 @@ jobs:
         # only ship amd64/arm64 multi-arch manifests for node:*-bullseye-slim.
         node:
           - '22'
-    # Native ARM runner: QEMU binfmt emulation does not work on Blacksmith x64 VMs.
-    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
+    # Stays on the self-hosted x64 box: armv7 needs QEMU, and on Blacksmith
+    # neither works (binfmt emulation fails on x64 VMs, and the ARM runners'
+    # CPUs can't run AArch32: "exec format error" either way).
+    runs-on: [self-hosted, linux, X64]
     defaults:
       run:
         working-directory: ./iroh-js
@@ -473,6 +475,7 @@ jobs:
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm
+      - run: docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
       - name: Setup and run tests
         uses: addnab/docker-run-action@v3
         with:
