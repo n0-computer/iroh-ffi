@@ -151,14 +151,14 @@ suite('endpoint', () => {
 
     const stoppedTask = bi.send.stopped()
     const t0 = Date.now()
-    await bi.send.writeAll(Array.from(Buffer.from('race')))
+    await bi.send.writeAll(Buffer.from('race'))
     const elapsed = Date.now() - t0
     assert.ok(elapsed < 1000, `writeAll took ${elapsed}ms — likely blocked behind stopped()`)
     await bi.send.finish()
 
     // Let both sides drain.
     await stoppedTask
-    conn.close(0n, Array.from(Buffer.from('bye')))
+    conn.close(0n, Buffer.from('bye'))
     await serverTask
     await client.close()
     await server.close()
@@ -192,7 +192,7 @@ suite('endpoint', () => {
     await h1.stop()
     await h2.stop()
 
-    conn.close(0n, Array.from(Buffer.from('bye')))
+    conn.close(0n, Buffer.from('bye'))
     await serverTask
     await client.close()
     await server.close()
