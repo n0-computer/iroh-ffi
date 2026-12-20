@@ -62,3 +62,14 @@ uniffi = { version = "0.31.1", features = ["build"] }
 
 [profile.release]
 lto = true
+
+# Faster variant of release for PR CI's Swift xcframework build
+# (`IROH_SWIFT_PROFILE=ci ./make_swift.sh`, set in ci_swift.yml): same
+# optimisation level, but no LTO (slow and mostly single-threaded, run once
+# per Apple target) and parallel codegen. Releases still build with
+# [profile.release].
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = false

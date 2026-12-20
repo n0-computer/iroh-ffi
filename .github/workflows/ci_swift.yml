@@ -14,6 +14,8 @@ concurrency:
 
 env:
   IROH_FORCE_STAGING_RELAYS: "1"
+  # Build the xcframework with the faster no-LTO profile ([profile.ci]).
+  IROH_SWIFT_PROFILE: ci
 
 jobs:
   swift:
