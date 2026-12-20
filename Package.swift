@@ -68,6 +68,9 @@ let package = Package(
               // iroh's netdev uses Network.framework for interface enumeration
               // (the nw_* / nw_path_monitor_* symbols) on Apple platforms.
               .linkedFramework("Network"),
+              // netdev reads DNS servers via libresolv (res_9_ninit,
+              // res_9_getservers, res_9_ndestroy) on iOS.
+              .linkedLibrary("resolv"),
               // iroh's netwatch queries WiFi interfaces via CoreWLAN on macOS.
               .linkedFramework("CoreWLAN", .when(platforms: [.macOS]))
             ]),
