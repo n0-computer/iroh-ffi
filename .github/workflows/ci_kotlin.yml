@@ -95,7 +95,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v4
         if: matrix.name != 'linux-aarch64'
-      - run: cargo make verify-kotlin-consumer
+      - name: cargo make verify-kotlin-consumer
+        run: |
+          # AAPT2 has no arm64 Linux build, so the Android modules can't build
+          # on linux-aarch64. The hosted ARM image still sets ANDROID_HOME;
+          # hide the SDK so settings.gradle.kts skips :android/:android-smoke.
+          if [ "${{ matrix.name }}" = "linux-aarch64" ]; then
+            unset ANDROID_HOME ANDROID_SDK_ROOT
+          fi
+          cargo make verify-kotlin-consumer
 
   kotlin-android:
     name: Kotlin - Android cross-build
