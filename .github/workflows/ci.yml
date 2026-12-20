@@ -29,11 +29,11 @@ jobs:
         name: [ubuntu-latest, macOS-arm-latest, windows-latest]
         include:
           - name: ubuntu-latest
-            runner: [self-hosted, linux, X64]
+            runner: blacksmith-8vcpu-ubuntu-2404
           - name: macOS-arm-latest
-            runner: [self-hosted, macOS, ARM64]
+            runner: blacksmith-12vcpu-macos-15
           - name: windows-latest
-            runner: [windows-latest]
+            runner: blacksmith-8vcpu-windows-2025
     steps:
       - uses: actions/checkout@v5
         with:
@@ -48,7 +48,7 @@ jobs:
   fmt-clippy-docs:
     timeout-minutes: 30
     name: fmt + clippy + docs
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
