@@ -14,12 +14,14 @@ concurrency:
 
 env:
   IROH_FORCE_STAGING_RELAYS: "1"
+  # Build the xcframework with the faster no-LTO profile ([profile.ci]).
+  IROH_SWIFT_PROFILE: ci
 
 jobs:
   swift:
     name: Swift - Full xcframework build + test (iOS + macOS)
     timeout-minutes: 60
-    runs-on: [self-hosted, macOS, ARM64, xcode16]
+    runs-on: blacksmith-12vcpu-macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

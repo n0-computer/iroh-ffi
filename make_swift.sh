@@ -58,16 +58,19 @@ TARGET_DIR=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import js
 # from a debug dylib to discover the FFI surface).
 cargo build --lib
 
-echo "Building aarch64-apple-ios"
-cargo build --release --target aarch64-apple-ios
-echo "Building aarch64-apple-ios-sim"
-cargo build --release --target aarch64-apple-ios-sim
-echo "Building x86_64-apple-ios"
-cargo build --release --target x86_64-apple-ios
-echo "Building aarch64-apple-darwin"
-cargo build --release --target aarch64-apple-darwin
-echo "Building aarch64-apple-ios-macabi"
-cargo build --release --target aarch64-apple-ios-macabi
+# Cargo profile for the Apple slices. Releases use `release` (fat LTO);
+# PR CI sets IROH_SWIFT_PROFILE=ci (no LTO, see [profile.ci] in Cargo.toml).
+PROFILE="${IROH_SWIFT_PROFILE:-release}"
+
+# One cargo invocation for all slices: build scripts and proc-macros are
+# compiled once for the host, and the targets build in parallel.
+echo "Building Apple slices (profile: $PROFILE)"
+cargo build --profile "$PROFILE" \
+    --target aarch64-apple-ios \
+    --target aarch64-apple-ios-sim \
+    --target x86_64-apple-ios \
+    --target aarch64-apple-darwin \
+    --target aarch64-apple-ios-macabi
 
 # Wipe outputs so we don't blend stale slices into the new xcframework.
 rm -rf "$FRAMEWORK_NAME.xcframework"
@@ -108,8 +111,8 @@ SIM_FAT="$TARGET_DIR/apple-sim-fat/lib${UDL_NAME}.a"
 mkdir -p "$(dirname "$SIM_FAT")"
 rm -f "$SIM_FAT"
 lipo -create \
-    "$TARGET_DIR/aarch64-apple-ios-sim/release/lib${UDL_NAME}.a" \
-    "$TARGET_DIR/x86_64-apple-ios/release/lib${UDL_NAME}.a" \
+    "$TARGET_DIR/aarch64-apple-ios-sim/$PROFILE/lib${UDL_NAME}.a" \
+    "$TARGET_DIR/x86_64-apple-ios/$PROFILE/lib${UDL_NAME}.a" \
     -output "$SIM_FAT"
 
 # Assemble the xcframework. xcodebuild reads each .a's Mach-O headers to
@@ -119,13 +122,13 @@ lipo -create \
 # the AvailableLibraries metadata against the current Xcode SDK, so
 # future Xcode majors don't need a hand-fix of the layout.
 xcodebuild -create-xcframework \
-    -library "$TARGET_DIR/aarch64-apple-ios/release/lib${UDL_NAME}.a" \
+    -library "$TARGET_DIR/aarch64-apple-ios/$PROFILE/lib${UDL_NAME}.a" \
     -headers "$HEADERS_STAGE" \
     -library "$SIM_FAT" \
     -headers "$HEADERS_STAGE" \
-    -library "$TARGET_DIR/aarch64-apple-darwin/release/lib${UDL_NAME}.a" \
+    -library "$TARGET_DIR/aarch64-apple-darwin/$PROFILE/lib${UDL_NAME}.a" \
     -headers "$HEADERS_STAGE" \
-    -library "$TARGET_DIR/aarch64-apple-ios-macabi/release/lib${UDL_NAME}.a" \
+    -library "$TARGET_DIR/aarch64-apple-ios-macabi/$PROFILE/lib${UDL_NAME}.a" \
     -headers "$HEADERS_STAGE" \
     -output "$FRAMEWORK_NAME.xcframework"
 
