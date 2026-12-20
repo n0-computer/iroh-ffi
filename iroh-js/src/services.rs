@@ -9,7 +9,7 @@ use crate::{Endpoint, EndpointBuilder};
 /// Options for [`preset_iroh_services`].
 ///
 /// Supply *exactly one* of `api_secret` or `api_secret_from_env`.
-#[derive(Debug, Default)]
+#[derive(Default)]
 #[napi(object)]
 pub struct ServicesPresetOptions {
     /// Your project's relay URLs. Defaults to the n0 public relays when
@@ -30,7 +30,7 @@ pub struct ServicesPresetOptions {
     /// after this preset would replace the one the token is scoped to. Doing
     /// that throws — even for bit-identical bytes — rather than silently
     /// failing auth: this preset pins the key.
-    pub endpoint_secret_key: Option<Vec<u8>>,
+    pub endpoint_secret_key: Option<Uint8Array>,
 }
 
 /// Point an endpoint at your project's dedicated relays.
@@ -92,7 +92,7 @@ pub fn preset_iroh_services(
 
     if let Some(bytes) = options.endpoint_secret_key {
         let key: [u8; 32] = bytes
-            .as_slice()
+            .as_ref()
             .try_into()
             .map_err(|e| anyhow::anyhow!("invalid endpoint secret key length: {e:?}"))?;
         preset = preset.secret_key(iroh::SecretKey::from_bytes(&key));
