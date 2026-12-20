@@ -28,12 +28,12 @@ jobs:
             release-os: manylinux_2_28
             release-arch: x86_64
             container: quay.io/pypa/manylinux_2_28_x86_64
-            runner: [self-hosted, linux, X64]
+            runner: blacksmith-8vcpu-ubuntu-2404
           - name: ubuntu-arm-latest
             release-os: manylinux_2_28
             release-arch: aarch64
             container: quay.io/pypa/manylinux_2_28_aarch64
-            runner: [self-hosted, linux, ARM64]
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
     steps:
       - uses: actions/checkout@v5
       - name: Install rust + cargo-make
@@ -59,7 +59,7 @@ jobs:
   osx:
     # arm64-only: the org has no GitHub-hosted macOS and x86_64 mac wheels
     # were dropped.
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: blacksmith-12vcpu-macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -78,7 +78,7 @@ jobs:
           retention-days: 3
 
   windows:
-    runs-on: windows-latest
+    runs-on: blacksmith-8vcpu-windows-2025
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
