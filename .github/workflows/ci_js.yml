@@ -347,7 +347,8 @@ jobs:
         node:
           - '24'
           - '26'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Native ARM runner: QEMU binfmt emulation does not work on Blacksmith x64 VMs.
+    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
     defaults:
       run:
         working-directory: ./iroh-js
@@ -373,11 +374,6 @@ jobs:
           yarn config set supportedArchitectures.cpu "arm64"
           yarn config set supportedArchitectures.libc "glibc"
           yarn install
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
-      - run: docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
       - name: Setup and run tests
         uses: addnab/docker-run-action@v3
         with:
@@ -399,7 +395,8 @@ jobs:
         node:
           - '24'
           - '26'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Native ARM runner: QEMU binfmt emulation does not work on Blacksmith x64 VMs.
+    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
     defaults:
       run:
         working-directory: ./iroh-js
@@ -425,11 +422,6 @@ jobs:
           yarn config set supportedArchitectures.cpu "arm64"
           yarn config set supportedArchitectures.libc "musl"
           yarn install
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
-      - run: docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
       - name: Setup and run tests
         uses: addnab/docker-run-action@v3
         with:
@@ -451,7 +443,8 @@ jobs:
         # only ship amd64/arm64 multi-arch manifests for node:*-bullseye-slim.
         node:
           - '22'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Native ARM runner: QEMU binfmt emulation does not work on Blacksmith x64 VMs.
+    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
     defaults:
       run:
         working-directory: ./iroh-js
@@ -480,7 +473,6 @@ jobs:
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm
-      - run: docker run --rm --privileged multiarch/qemu-user-static --reset -p yes
       - name: Setup and run tests
         uses: addnab/docker-run-action@v3
         with:
