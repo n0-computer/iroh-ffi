@@ -36,7 +36,7 @@ jobs:
   native-test:
     name: JS - Native test (macOS-arm64)
     timeout-minutes: 30
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: blacksmith-12vcpu-macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -54,13 +54,13 @@ jobs:
       fail-fast: false
       matrix:
         settings:
-          - host: '["windows-latest"]'
+          - host: '["blacksmith-8vcpu-windows-2025"]'
             build: yarn build
             target: x86_64-pc-windows-msvc
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: x86_64-unknown-linux-gnu
             build: yarn build --target x86_64-unknown-linux-gnu
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: x86_64-unknown-linux-musl
             setup: |
               pip3 install ziglang
@@ -76,15 +76,15 @@ jobs:
               export TARGET_CC="$HOME/zigshim/zcc"
               export TARGET_CXX="$HOME/zigshim/zcxx"
               yarn build --target x86_64-unknown-linux-musl
-          - host: '["self-hosted","macOS","ARM64"]'
+          - host: '["blacksmith-12vcpu-macos-15"]'
             target: aarch64-apple-darwin
             build: yarn build --target aarch64-apple-darwin
           # Intel macOS: cross-compiled on the arm64 runner (no Intel mac
           # runners); tested under Rosetta in test-macOS-windows-binding.
-          - host: '["self-hosted","macOS","ARM64"]'
+          - host: '["blacksmith-12vcpu-macos-15"]'
             target: x86_64-apple-darwin
             build: yarn build --target x86_64-apple-darwin
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: aarch64-unknown-linux-gnu
             setup: |
               sudo apt-get update
@@ -95,25 +95,25 @@ jobs:
               export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++ &&
               export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc &&
               yarn build --target aarch64-unknown-linux-gnu --use-napi-cross
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: armv7-unknown-linux-gnueabihf
             setup: |
               sudo apt-get update
               sudo apt-get install gcc-arm-linux-gnueabihf -y
             build: yarn build --target armv7-unknown-linux-gnueabihf --use-napi-cross
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: armv7-unknown-linux-musleabihf
             setup: |
               sudo apt-get update
               sudo apt-get -y install binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf musl-tools musl-dev
             build: yarn build --target armv7-unknown-linux-musleabihf --use-napi-cross
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: aarch64-linux-android
             build: yarn build --target aarch64-linux-android
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: armv7-linux-androideabi
             build: yarn build --target armv7-linux-androideabi
-          - host: '["self-hosted","linux","X64"]'
+          - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: aarch64-unknown-linux-musl
             setup: |
               pip3 install ziglang
@@ -129,7 +129,7 @@ jobs:
               export TARGET_CC="$HOME/zigshim/zcc"
               export TARGET_CXX="$HOME/zigshim/zcxx"
               yarn build --target aarch64-unknown-linux-musl
-          - host: '["windows-latest"]'
+          - host: '["blacksmith-8vcpu-windows-2025"]'
             target: aarch64-pc-windows-msvc
             build: yarn build --target aarch64-pc-windows-msvc
     name: stable - ${{ matrix.settings.target }} - node@24
@@ -218,9 +218,9 @@ jobs:
       fail-fast: false
       matrix:
         settings:
-          - host: '["windows-latest"]'
+          - host: '["blacksmith-8vcpu-windows-2025"]'
             target: x86_64-pc-windows-msvc
-          - host: '["self-hosted","macOS","ARM64"]'
+          - host: '["blacksmith-6vcpu-macos-15"]'
             target: x86_64-apple-darwin
         node:
           - '24'
@@ -269,7 +269,7 @@ jobs:
         node:
           - '24'
           - '26'
-    runs-on: [self-hosted, linux, X64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     defaults:
       run:
         working-directory: ./iroh-js
@@ -309,7 +309,7 @@ jobs:
         node:
           - '24'
           - '26'
-    runs-on: [self-hosted, linux, X64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     defaults:
       run:
         working-directory: ./iroh-js
@@ -347,7 +347,7 @@ jobs:
         node:
           - '24'
           - '26'
-    runs-on: [self-hosted, linux, X64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     defaults:
       run:
         working-directory: ./iroh-js
@@ -399,7 +399,7 @@ jobs:
         node:
           - '24'
           - '26'
-    runs-on: [self-hosted, linux, X64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     defaults:
       run:
         working-directory: ./iroh-js
@@ -451,7 +451,7 @@ jobs:
         # only ship amd64/arm64 multi-arch manifests for node:*-bullseye-slim.
         node:
           - '22'
-    runs-on: [self-hosted, linux, X64]
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     defaults:
       run:
         working-directory: ./iroh-js
