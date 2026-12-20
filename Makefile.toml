@@ -204,16 +204,23 @@ set -eu
 # run forces re-extraction of the just-built xcframework.
 #
 # Run xcodebuild as the logged-in console user and force arm64, so it uses
-# the right session and the arm64-only xcframework macOS slice.
+# the right session and the arm64-only xcframework macOS slice. A job running
+# as root (the self-hosted Hetzner runners) switches users with
+# `launchctl asuser`, which is root-only; a job already running as the console
+# user (hosted runners, local dev) calls xcodebuild directly.
 CONSOLE_USER=$(stat -f%Su /dev/console)
 CONSOLE_UID=$(id -u "$CONSOLE_USER")
-echo "console user: $CONSOLE_USER ($CONSOLE_UID)"
+echo "console user: $CONSOLE_USER ($CONSOLE_UID), running as $(id -un)"
 if [ "$CONSOLE_USER" = "root" ]; then
   echo "ERROR: no interactive GUI session; cannot run xcodebuild test" >&2
   exit 1
 fi
+AS_CONSOLE=""
+if [ "$(id -u)" != "$CONSOLE_UID" ]; then
+  AS_CONSOLE="launchctl asuser $CONSOLE_UID"
+fi
 rm -rf .xcode-ddata
-launchctl asuser "$CONSOLE_UID" arch -arm64 xcodebuild test \
+$AS_CONSOLE arch -arm64 xcodebuild test \
   -scheme IrohLib -destination 'platform=macOS' -derivedDataPath .xcode-ddata
 '''
 
@@ -394,6 +401,10 @@ if [ "$CONSOLE_USER" = "root" ]; then
   echo "ERROR: no interactive GUI session; cannot run xcodebuild test on iOS sim" >&2
   exit 1
 fi
+AS_CONSOLE=""
+if [ "$(id -u)" != "$CONSOLE_UID" ]; then
+  AS_CONSOLE="launchctl asuser $CONSOLE_UID"
+fi
 
 rm -rf .xcode-verify-ddata
 
@@ -439,7 +450,7 @@ if [ -z "$SIM_ID" ]; then
 fi
 DEST="${IROH_IOS_SIM_DEST:-platform=iOS Simulator,id=$SIM_ID}"
 echo "==> xcodebuild test on iOS Simulator ($DEST)"
-launchctl asuser "$CONSOLE_UID" arch -arm64 xcodebuild test \
+$AS_CONSOLE arch -arm64 xcodebuild test \
   -scheme IrohLib \
   -destination "$DEST" \
   -derivedDataPath .xcode-verify-ddata
