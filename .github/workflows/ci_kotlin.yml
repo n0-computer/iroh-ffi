@@ -26,9 +26,9 @@ jobs:
         name: [ubuntu-latest, macOS-arm-latest]
         include:
           - name: ubuntu-latest
-            runner: [self-hosted, linux, X64]
+            runner: blacksmith-8vcpu-ubuntu-2404
           - name: macOS-arm-latest
-            runner: [self-hosted, macOS, ARM64]
+            runner: blacksmith-6vcpu-macos-15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -54,18 +54,18 @@ jobs:
       matrix:
         include:
           - name: linux-x86_64
-            runner: [self-hosted, linux, X64]
+            runner: blacksmith-8vcpu-ubuntu-2404
             cargo_target: x86_64-unknown-linux-gnu
           - name: linux-aarch64
-            runner: [self-hosted, linux, ARM64]
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
             cargo_target: aarch64-unknown-linux-gnu
           - name: macOS-aarch64
             # xcode16 → native-arm runner pool; the unlabeled macOS/ARM64 pool
             # is Rosetta'd and uname misreports x86_64.
-            runner: [self-hosted, macOS, ARM64, xcode16]
+            runner: blacksmith-12vcpu-macos-15
             cargo_target: aarch64-apple-darwin
           - name: windows-x86_64
-            runner: [windows-latest]
+            runner: blacksmith-8vcpu-windows-2025
             cargo_target: x86_64-pc-windows-msvc
     defaults:
       run:
@@ -100,7 +100,7 @@ jobs:
   kotlin-android:
     name: Kotlin - Android cross-build
     timeout-minutes: 45
-    runs-on: [self-hosted, linux, X64]
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v5
         with:
@@ -129,7 +129,7 @@ jobs:
     timeout-minutes: 45
     # ubuntu-latest has /dev/kvm via nested-virt; kotlin-android's
     # self-hosted runner doesn't.
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v5
         with:
