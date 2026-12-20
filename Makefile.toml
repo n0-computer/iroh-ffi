@@ -204,30 +204,16 @@ set -eu
 # run forces re-extraction of the just-built xcframework.
 #
 # Run xcodebuild as the logged-in console user and force arm64, so it uses
-# the right session and the arm64-only xcframework macOS slice. A runner
-# running as root switches users with `launchctl asuser` (root-only); a runner
-# already running as the console user calls xcodebuild directly.
+# the right session and the arm64-only xcframework macOS slice.
 CONSOLE_USER=$(stat -f%Su /dev/console)
 CONSOLE_UID=$(id -u "$CONSOLE_USER")
-echo "console user: $CONSOLE_USER ($CONSOLE_UID), running as $(id -un)"
+echo "console user: $CONSOLE_USER ($CONSOLE_UID)"
 if [ "$CONSOLE_USER" = "root" ]; then
   echo "ERROR: no interactive GUI session; cannot run xcodebuild test" >&2
   exit 1
 fi
-AS_CONSOLE=""
-if [ "$(id -u)" != "$CONSOLE_UID" ]; then
-  AS_CONSOLE="launchctl asuser $CONSOLE_UID"
-fi
-# Xcode keeps per-checkout scheme state in the default DerivedData folder
-# (keyed by checkout path) even with -derivedDataPath. On the shared CI runner
-# a stale copy breaks scheme generation: "could not delete old scheme", then
-# "does not contain a scheme named IrohLib" (#318). Clear it on CI only, so
-# local DerivedData is left alone.
-if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  rm -rf "$HOME/Library/Developer/Xcode/DerivedData/$(basename "$PWD")"-*
-fi
 rm -rf .xcode-ddata
-$AS_CONSOLE arch -arm64 xcodebuild test \
+launchctl asuser "$CONSOLE_UID" arch -arm64 xcodebuild test \
   -scheme IrohLib -destination 'platform=macOS' -derivedDataPath .xcode-ddata
 '''
 
@@ -401,20 +387,12 @@ if ! xcodebuild -showsdks 2>/dev/null | grep -q "iphoneos"; then
 fi
 
 # xcodebuild test on a Simulator destination needs an interactive GUI session
-# (Simulator.app spawns under the console user). Mirror test-swift's pattern,
-# including the stale default-DerivedData cleanup on CI (#318).
+# (Simulator.app spawns under the console user). Mirror test-swift's pattern.
 CONSOLE_USER=$(stat -f%Su /dev/console)
 CONSOLE_UID=$(id -u "$CONSOLE_USER")
 if [ "$CONSOLE_USER" = "root" ]; then
   echo "ERROR: no interactive GUI session; cannot run xcodebuild test on iOS sim" >&2
   exit 1
-fi
-AS_CONSOLE=""
-if [ "$(id -u)" != "$CONSOLE_UID" ]; then
-  AS_CONSOLE="launchctl asuser $CONSOLE_UID"
-fi
-if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  rm -rf "$HOME/Library/Developer/Xcode/DerivedData/$(basename "$PWD")"-*
 fi
 
 rm -rf .xcode-verify-ddata
@@ -461,7 +439,7 @@ if [ -z "$SIM_ID" ]; then
 fi
 DEST="${IROH_IOS_SIM_DEST:-platform=iOS Simulator,id=$SIM_ID}"
 echo "==> xcodebuild test on iOS Simulator ($DEST)"
-$AS_CONSOLE arch -arm64 xcodebuild test \
+launchctl asuser "$CONSOLE_UID" arch -arm64 xcodebuild test \
   -scheme IrohLib \
   -destination "$DEST" \
   -derivedDataPath .xcode-verify-ddata
