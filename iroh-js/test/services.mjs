@@ -2,7 +2,7 @@ import { test, suite } from 'node:test'
 import assert from 'node:assert'
 
 import pkg from '../index.js'
-const { Endpoint, ServicesClient, presetIrohServices, presetMinimal } = pkg
+const { Endpoint, SecretKey, ServicesClient, presetIrohServices, presetMinimal } = pkg
 
 // Well-formed (but fake) API secret — the remote does not exist, but the
 // client connects lazily so construction still succeeds. Validates the
@@ -73,6 +73,17 @@ suite('services preset', () => {
         endpointSecretKey: Buffer.alloc(16),
       }),
     )
+  })
+
+  test('endpointSecretKey accepts Uint8Array and Buffer', async () => {
+    const raw = SecretKey.generate().toBytes()
+    for (const key of [raw, Buffer.from(raw)]) {
+      const b = Endpoint.builder()
+      presetIrohServices(b, { relays, apiSecret: FAKE_API_SECRET, endpointSecretKey: key })
+      const ep = await b.bind()
+      assert.ok(ep.id().equals(SecretKey.fromBytes(raw).public()))
+      await ep.close()
+    }
   })
 
   test('pins the endpoint key', () => {

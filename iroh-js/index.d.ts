@@ -498,7 +498,7 @@ export interface ServicesPresetOptions {
    * that throws — even for bit-identical bytes — rather than silently
    * failing auth: this preset pins the key.
    */
-  endpointSecretKey?: Array<number>
+  endpointSecretKey?: Uint8Array
 }
 
 /** Set the logging level. */
