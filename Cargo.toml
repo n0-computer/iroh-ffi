@@ -53,6 +53,7 @@ n0-future = "0.3"
 
 
 [dev-dependencies]
+libc = "0.2"
 tempfile = "3.4"
 tracing-subscriber = { version = "0.3.17", features = ["env-filter"] }
 tokio = { version = "1", features = ["full"] }
