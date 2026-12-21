@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rewrite the version literals across the repo as a single source of truth.
 
-Two mutually-exclusive entry points (enforced by main()):
+Three mutually-exclusive entry points (enforced by main()):
 
   1. VERSION positional arg — `cargo make prepare-release <V>` route. Bumps
      Cargo.toml [package].version, iroh-js/{Cargo.toml,package.json}, all
@@ -13,6 +13,10 @@ Two mutually-exclusive entry points (enforced by main()):
      Package.swift releaseChecksum and returns. Does NOT bump any version
      literals; that's the local prepare-release author's job and must
      already be in the release commit by the time CI runs.
+
+  3. --check [--expect VERSION] — CI and pre-release-check route. Reads every
+     version literal and exits non-zero unless they all agree (and equal
+     VERSION, if given). Every binding ships in lock-step under one version.
 
 Pure deterministic text/JSON transforms — no model, no network (org Rule 5).
 """
@@ -154,11 +158,62 @@ def write_swift_checksum(checksum: str) -> None:
     print(f"  Package.swift releaseChecksum -> {checksum}")
 
 
+def read_versions() -> dict[str, str]:
+    """Every version literal bump_version.py writes, keyed by where it lives."""
+    found: dict[str, str] = {}
+
+    def grab(label: str, path: str, pattern: str) -> None:
+        m = re.search(pattern, (REPO / path).read_text())
+        found[label] = m.group(1) if m else "<missing>"
+
+    grab("Cargo.toml", "Cargo.toml", r'(?ms)\[package\][^\[]*?\nversion = "([^"]+)"')
+    grab("iroh-js/Cargo.toml", "iroh-js/Cargo.toml", r'(?ms)\[package\][^\[]*?\nversion = "([^"]+)"')
+    grab("pyproject.toml", "pyproject.toml", r'(?ms)\[project\][^\[]*?\nversion = "([^"]+)"')
+    found["iroh-js/package.json"] = json.loads((REPO / "iroh-js/package.json").read_text())["version"]
+    for sp in sorted((REPO / "iroh-js" / "npm").glob("*/package.json")):
+        found[str(sp.relative_to(REPO))] = json.loads(sp.read_text())["version"]
+    # napi build bakes the version into every per-platform check in index.js.
+    baked = set(re.findall(r"bindingPackageVersion !== '([^']+)'", (REPO / "iroh-js/index.js").read_text()))
+    found["iroh-js/index.js"] = baked.pop() if len(baked) == 1 else f"<{len(baked)} different values>"
+    for sub, artifact in (("lib", "iroh"), ("android", "iroh-android")):
+        grab(f"kotlin/{sub}/build.gradle.kts", f"kotlin/{sub}/build.gradle.kts",
+             rf'coordinates\("computer\.iroh", "{re.escape(artifact)}", "([^"]+)"\)')
+    grab("Package.swift releaseTag", "Package.swift", r'let releaseTag = "v([^"]+)"')
+    return found
+
+
+def check_versions(expect: str | None) -> None:
+    found = read_versions()
+    values = set(found.values())
+    want = expect.lstrip("v") if expect else None
+    if len(values) == 1 and (want is None or values == {want}):
+        print(f"all {len(found)} version literals are {values.pop()}")
+        return
+    print("version literals disagree; every binding must ship the same version"
+          + (f" ({want})" if want else "") + ":", file=sys.stderr)
+    width = max(map(len, found))
+    for label, v in found.items():
+        mark = "" if (v == want if want else list(found.values()).count(v) > len(found) // 2) else "   <--"
+        print(f"  {label:<{width}}  {v}{mark}", file=sys.stderr)
+    print("fix with: cargo make prepare-release <VERSION>", file=sys.stderr)
+    sys.exit(1)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("version", nargs="?", help='e.g. "1.0.0-rc.1" (no leading v)')
     ap.add_argument("--checksum", help="64-char SHA-256 hex; writes only releaseChecksum")
+    ap.add_argument("--check", action="store_true", help="verify every version literal agrees; writes nothing")
+    ap.add_argument("--expect", help="with --check: the version they must all equal")
     args = ap.parse_args()
+
+    if args.check:
+        if args.version or args.checksum:
+            sys.exit("--check takes no VERSION or --checksum (use --expect)")
+        check_versions(args.expect)
+        return
+    if args.expect:
+        sys.exit("--expect only works with --check")
 
     if args.checksum and args.version:
         sys.exit("pass either VERSION or --checksum, not both")
