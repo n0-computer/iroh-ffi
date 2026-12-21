@@ -15,11 +15,35 @@ Version literals are written locally by `cargo make prepare-release`. The Swift
 checksum in `Package.swift` is written by CI on the release branch. CI never
 writes to `main`.
 
+## One version for every binding
+
+Every binding ships from the same tag with the same version, including when
+only one of them changed. Never publish a binding on its own. Users rely on a
+version number meaning the same Rust core and API in every language. The
+Kotlin AAR also requires the JAR of the same version.
+
+`python3 scripts/release/bump_version.py --check` fails unless all version
+literals agree. It runs:
+
+- on every PR (the `fmt + clippy + docs` job in `ci.yml`);
+- at the start of `cargo make pre-release-check`;
+- on tag pushes, with `--expect <tag>`, in `release.yml`, the npm publish job
+  and the PyPI publish job. A tag that doesn't match the manifests publishes
+  nothing.
+
+`cargo make prepare-release` is the only supported way to change the
+version.
+
 ## Choosing the version
 
 Use semver: patch for fixes only, minor for new API, major for breaking
-changes. A pre-release version such as `1.2.0-rc.1` publishes to npm under the
-`next` dist-tag instead of `latest`.
+changes. Decide by the largest change in any one binding: a break in only the
+Python API is still a major release for everyone. A pre-release version such
+as `1.2.0-rc.1` publishes to npm under the `next` dist-tag instead of `latest`.
+
+Breaking changes must be marked in the commit and PR title with `!` (for
+example `chore(deps)!: upgrade uniffi to 0.33`) and listed in
+[MIGRATING.md](MIGRATING.md) per language before the release.
 
 ## Prerequisites
 
@@ -111,6 +135,25 @@ before pushing to the branch again.
 
 Before merging, check that `release_swift.yml` succeeded for your last push
 and that the draft release has the zip attached.
+
+## 3a. Write the release notes
+
+The release notes live on the GitHub release, not in the repository. After
+your **last** push to the release branch, edit the draft release `v<VERSION>`
+and replace its placeholder body. Each push to the branch reruns
+`release_swift.yml`, which resets the body to the placeholder.
+
+Include:
+
+- a summary, and the iroh, iroh-services and UniFFI versions it's built on;
+- breaking changes per language, linking to the matching section of
+  `MIGRATING.md` for a major release;
+- new features and fixes, with PR numbers;
+- notable performance changes;
+- for a pre-release, that npm serves it under `next`
+  (`npm install @number0/iroh@next`).
+
+`release.yml` publishes the draft as written when the tag is pushed.
 
 ## 4. Merge and tag
 

@@ -55,6 +55,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: davidB/rust-cargo-make@v1
+      - name: Every binding has the same version
+        run: python3 scripts/release/bump_version.py --check
       - run: cargo make format-check
       - run: cargo make clippy
       - run: cargo make docs
