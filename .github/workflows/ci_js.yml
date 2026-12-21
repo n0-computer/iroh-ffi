@@ -106,7 +106,7 @@ jobs:
             setup: |
               sudo apt-get update
               sudo apt-get -y install binutils-arm-linux-gnueabihf gcc-arm-linux-gnueabihf musl-tools musl-dev
-            build: yarn build --target armv7-unknown-linux-musleabihf --use-napi-cross
+            build: yarn build --target armv7-unknown-linux-musleabihf
           - host: '["blacksmith-8vcpu-ubuntu-2404"]'
             target: aarch64-linux-android
             build: yarn build --target aarch64-linux-android
