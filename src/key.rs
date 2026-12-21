@@ -65,9 +65,9 @@ impl EndpointId {
     }
 
     /// Verify a signature on `message` against this endpoint's key.
-    pub fn verify(&self, message: &[u8], signature: &Signature) -> Result<(), IrohError> {
+    pub fn verify(&self, message: Vec<u8>, signature: &Signature) -> Result<(), IrohError> {
         iroh::EndpointId::from(self)
-            .verify(message, &signature.0)
+            .verify(&message, &signature.0)
             .map_err(|e| anyhow::anyhow!("signature verification failed: {e:?}").into())
     }
 }
@@ -113,8 +113,8 @@ impl SecretKey {
     }
 
     /// Sign a message, producing an ed25519 signature.
-    pub fn sign(&self, message: &[u8]) -> Arc<Signature> {
-        Arc::new(Signature(self.0.sign(message)))
+    pub fn sign(&self, message: Vec<u8>) -> Arc<Signature> {
+        Arc::new(Signature(self.0.sign(&message)))
     }
 }
 
@@ -198,8 +198,8 @@ mod tests {
         let secret = SecretKey::generate();
         let id = secret.public();
         let msg = b"hello iroh".to_vec();
-        let sig = secret.sign(&msg);
-        id.verify(&msg, &sig).unwrap();
+        let sig = secret.sign(msg.clone());
+        id.verify(msg, &sig).unwrap();
     }
 
     #[test]

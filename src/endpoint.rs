@@ -417,7 +417,11 @@ impl Endpoint {
 
     /// Connect to a remote endpoint via the given ALPN.
     #[uniffi::method(async_runtime = "tokio")]
-    pub async fn connect(&self, addr: &EndpointAddr, alpn: Vec<u8>) -> Result<Connection, IrohError> {
+    pub async fn connect(
+        &self,
+        addr: &EndpointAddr,
+        alpn: Vec<u8>,
+    ) -> Result<Connection, IrohError> {
         let addr: iroh::EndpointAddr = addr.clone().try_into()?;
         let conn = self.inner.connect(addr, &alpn).await?;
         Ok(Connection::wrap(conn))
@@ -647,11 +651,11 @@ impl Connection {
     /// Close the connection immediately with the given application error code.
     ///
     /// Signed for Kotlin/Swift ergonomics; negative values are rejected.
-    pub fn close(&self, error_code: i64, reason: &[u8]) -> Result<(), IrohError> {
+    pub fn close(&self, error_code: i64, reason: Vec<u8>) -> Result<(), IrohError> {
         let unsigned = u64::try_from(error_code)
             .map_err(|_| IrohError::invalid_input("error_code must be >= 0"))?;
         let code = endpoint::VarInt::from_u64(unsigned)?;
-        self.inner.close(code, reason);
+        self.inner.close(code, &reason);
         Ok(())
     }
 
@@ -1066,7 +1070,10 @@ mod tests {
         .await
         .unwrap();
 
-        let conn = client.connect(&server_addr, TEST_ALPN.to_vec()).await.unwrap();
+        let conn = client
+            .connect(&server_addr, TEST_ALPN.to_vec())
+            .await
+            .unwrap();
         assert!(matches!(conn.side(), Side::Client));
         assert_eq!(conn.remote_id().to_string(), server_id.to_string());
         assert!(!conn.paths().is_empty());
@@ -1086,7 +1093,7 @@ mod tests {
         let stats = conn.stats();
         assert!(stats.udp_tx_datagrams > 0);
 
-        conn.close(0, b"bye").unwrap();
+        conn.close(0, b"bye".to_vec()).unwrap();
         server_task.await.unwrap();
         client.close().await.unwrap();
         server.close().await.unwrap();
@@ -1138,7 +1145,10 @@ mod tests {
         })
         .await
         .unwrap();
-        let conn = client.connect(&server_addr, TEST_ALPN.to_vec()).await.unwrap();
+        let conn = client
+            .connect(&server_addr, TEST_ALPN.to_vec())
+            .await
+            .unwrap();
         let send = conn.open_uni().await.unwrap();
         send.write_all(b"unidirectional".to_vec()).await.unwrap();
         send.finish().await.unwrap();
@@ -1180,7 +1190,10 @@ mod tests {
         })
         .await
         .unwrap();
-        let conn = client.connect(&server_addr, TEST_ALPN.to_vec()).await.unwrap();
+        let conn = client
+            .connect(&server_addr, TEST_ALPN.to_vec())
+            .await
+            .unwrap();
         let bi = conn.open_bi().await.unwrap();
         let send = bi.send();
 
@@ -1188,14 +1201,17 @@ mod tests {
             let send = send.clone();
             async move { send.stopped().await }
         });
-        tokio::time::timeout(std::time::Duration::from_secs(2), send.write_all(b"race".to_vec()))
-            .await
-            .expect("write_all blocked behind pending stopped()")
-            .unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            send.write_all(b"race".to_vec()),
+        )
+        .await
+        .expect("write_all blocked behind pending stopped()")
+        .unwrap();
         send.finish().await.unwrap();
 
         stopped_task.await.unwrap().unwrap();
-        conn.close(0, b"bye").unwrap();
+        conn.close(0, b"bye".to_vec()).unwrap();
         server_task.await.unwrap();
         client.close().await.unwrap();
         server.close().await.unwrap();
