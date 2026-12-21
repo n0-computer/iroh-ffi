@@ -102,6 +102,11 @@ final class RelayTests: XCTestCase {
         XCTAssertTrue(m.isEmpty())
     }
 
+    func testRelayMapWithAuthToken() throws {
+        let m = try RelayMap.fromUrls(urls: ["https://r1.example.org/"]).withAuthToken(authToken: "shared-secret")
+        XCTAssertEqual(try m.get(url: "https://r1.example.org/")?.authToken, "shared-secret")
+    }
+
     func testRelayModeConstructors() throws {
         _ = RelayMode.disabled()
         _ = RelayMode.defaultMode()

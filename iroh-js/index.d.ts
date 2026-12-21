@@ -252,6 +252,12 @@ export declare class RelayMap {
   len(): number
   /** True if the map has no relays. */
   isEmpty(): boolean
+  /**
+   * Sets `auth_token` on every relay in the map, and returns the map.
+   *
+   * Relays inserted afterwards don't get the token.
+   */
+  withAuthToken(authToken: string): RelayMap
   /** Clean string representation. */
   toString(): string
 }

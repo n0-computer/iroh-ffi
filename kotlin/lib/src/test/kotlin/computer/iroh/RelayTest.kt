@@ -33,6 +33,11 @@ class RelayTest {
         assert(m.len() == 2u)
     }
 
+    @Test fun relayMapWithAuthToken() {
+        val m = RelayMap.fromUrls(listOf("https://r1.example.org/")).withAuthToken("shared-secret")
+        assert(m.get("https://r1.example.org/")?.authToken == "shared-secret")
+    }
+
     @Test fun relayModeConstructors() {
         RelayMode.disabled()
         RelayMode.defaultMode()

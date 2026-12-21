@@ -5767,6 +5767,13 @@ public protocol RelayMapProtocol: AnyObject, Sendable {
      */
     func urls()  -> [String]
     
+    /**
+     * Sets `auth_token` on every relay in the map, and returns the map.
+     *
+     * Relays inserted afterwards don't get the token.
+     */
+    func withAuthToken(authToken: String)  -> RelayMap
+    
 }
 /**
  * A collection of relay servers an endpoint should consider.
@@ -5935,6 +5942,21 @@ open func urls() -> [String]  {
         uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_urls(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Sets `auth_token` on every relay in the map, and returns the map.
+     *
+     * Relays inserted afterwards don't get the token.
+     */
+open func withAuthToken(authToken: String) -> RelayMap  {
+    return try!  FfiConverterTypeRelayMap_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_method_relaymap_with_auth_token(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(authToken),uniffiCallStatus
     )
 })
 }
@@ -10338,6 +10360,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_relaymap_urls() != 36709) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_iroh_ffi_checksum_method_relaymap_with_auth_token() != 48349) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_relaymode_relay_map() != 33150) {

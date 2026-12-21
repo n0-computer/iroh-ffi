@@ -33,6 +33,11 @@ def test_relay_map_from_urls():
     assert m.len() == 2
 
 
+def test_relay_map_with_auth_token():
+    m = RelayMap.from_urls(["https://r1.example.org/"]).with_auth_token("shared-secret")
+    assert m.get("https://r1.example.org/").auth_token == "shared-secret"
+
+
 def test_relay_mode_constructors():
     RelayMode.disabled()
     RelayMode.default_mode()
