@@ -2,10 +2,11 @@
 
 ## 1.x → 2.0
 
-iroh-ffi 2.0 keeps the 1.x API. The major version covers a few breaking
-changes, listed per language below. Swift and Kotlin code compiles unchanged.
-JavaScript code that passes or compares byte arrays needs changes. Python code
-needs one rename.
+iroh-ffi 2.0 keeps most of the 1.x API. The major version covers a few breaking
+changes, listed below. Two of them affect every language: the network change
+watcher is removed, and the home relay callback receives status records.
+JavaScript code that passes or compares byte arrays also needs changes, and
+Python code needs one rename.
 
 2.0 is built on iroh 1.7.0, iroh-services 2.1.0 and UniFFI 0.33.
 
@@ -33,6 +34,29 @@ everything together:
   through `@number0/iroh`. Don't pin it separately.
 - **Swift:** the xcframework comes from the same tag as the Swift sources.
   Mixing them fails at startup with a UniFFI checksum mismatch.
+
+### Every language
+
+**`watchNetworkChange` and `NetworkChangeCallback` are removed** (#327). To
+tell iroh that the network may have changed, call `Endpoint.networkChange()`.
+On Android, call it from the app's connectivity callbacks, because Android
+doesn't report network changes to native code. To follow the endpoint's
+addresses, use `watchAddr`.
+
+**The `watchHomeRelay` callback receives `RelayStatus` records instead of relay
+URLs** (#329). Each record has the relay's `url`, `isConnected`, `lastError`,
+`authDeniedReason` and `isProtocolIncompatible` (`snake_case` in Python). The
+list holds every home relay, connected or not, as the URL list did. Map each
+record to its `url` for the old value.
+
+| Language | 1.x | 2.0 |
+|---|---|---|
+| Swift | `func onChange(relayUrls: [String]) async throws` | `func onChange(statuses: [RelayStatus]) async throws` |
+| Kotlin | `override suspend fun onChange(relayUrls: List<String>)` | `override suspend fun onChange(statuses: List<RelayStatus>)` |
+| Python | `async def on_change(self, relay_urls)` | `async def on_change(self, statuses)` |
+| JavaScript | `(relayUrls: string[]) => void` | `(statuses: RelayStatus[]) => void` |
+
+`Endpoint.homeRelayStatus()` returns the same records without a callback.
 
 ### JavaScript (`@number0/iroh`)
 
@@ -81,6 +105,9 @@ have no control over that. We'll publish it as long as it works, and remove it
 rather than fix it once it stops working. Don't depend on it long term. See
 the [package README](iroh-js/npm/darwin-x64/README.md).
 
+**New platforms:** FreeBSD on x86_64 and arm64 (`@number0/iroh-freebsd-x64`,
+`@number0/iroh-freebsd-arm64`), built on FreeBSD 14.5 (#310).
+
 ### Python (`iroh`)
 
 **`uniffi_set_event_loop` is renamed to `uniffi_set_default_event_loop`.**
@@ -93,15 +120,17 @@ iroh.iroh_ffi.uniffi_set_event_loop(asyncio.get_running_loop())
 iroh.iroh_ffi.uniffi_set_default_event_loop(asyncio.get_running_loop())
 ```
 
-Async calls now use the calling thread's running event loop first, and fall
-back to the loop set here. Code that always calls iroh from inside
-`asyncio.run(...)` may not need the call at all.
+Async calls now run on the calling thread's event loop. Async callbacks run on
+the loop set here, because Rust invokes them from its own threads. Keep the
+call if you implement any callback trait, such as `ProtocolHandler` or a watch
+callback.
 
-No other Python signatures changed.
+**New platform:** musllinux wheels for x86_64 and aarch64, for Alpine and
+other musl-based distributions (#297).
 
 ### Kotlin / JVM and Android (`computer.iroh:iroh`, `computer.iroh:iroh-android`)
 
-No source changes.
+No source changes beyond [every language](#every-language).
 
 - **Android:** the AAR now depends on JNA 5.17.0, whose native libraries are
   aligned to 16 KiB pages on every ABI. Google Play requires that for apps
@@ -112,7 +141,7 @@ No source changes.
 
 ### Swift (`IrohLib`)
 
-No source changes.
+No source changes beyond [every language](#every-language).
 
 - **Integrating the xcframework without SwiftPM (iOS):** link `libresolv`.
   The Rust core reads DNS servers through it on iOS. SwiftPM users get this
@@ -147,6 +176,7 @@ release builds.
   `Structure` for every call's status. Large transfers are unchanged.
 - **JavaScript:** much faster on large transfers, because bytes no longer go
   through `number[]`. A 256 MiB upload in 64 KiB writes measured 9 → 64 MB/s on
-  node and 44 → 75 MB/s on bun (#317, x86_64 Linux).
+  node and 44 → 75 MB/s on bun (#282, measured on its predecessor #317, x86_64
+Linux).
 - **Swift and the Rust core:** unchanged. Swift was already at the Rust
   ceiling.
