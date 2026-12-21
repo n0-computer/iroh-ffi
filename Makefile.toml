@@ -644,7 +644,9 @@ ls "$WHEELS"/*.whl
 IROH_WHEEL_DIR="$WHEELS" cargo make verify-python-wheel >/dev/null
 
 echo "==> js: napi build + consumer smoke (loads .node, exercises SecretKey)"
-( cd iroh-js && yarn install --silent && yarn build >/dev/null && npm publish --dry-run 2>&1 | tail -8 )
+# napi pre-publish (prepublishOnly) needs every platform's binary, which only
+# publish CI has, so the dry run checks the root package alone.
+( cd iroh-js && yarn install --silent && yarn build >/dev/null && npm publish --dry-run --ignore-scripts 2>&1 | tail -8 )
 cargo make verify-js-package >/dev/null
 
 echo "==> kotlin: gradle publishToMavenLocal"
