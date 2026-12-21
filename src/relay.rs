@@ -206,6 +206,56 @@ impl RelayMode {
     }
 }
 
+/// A relay protocol version, mirroring `iroh::RelayProtocolVersion`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RelayProtocolVersion {
+    /// The only version before iroh 0.98.
+    V1,
+    /// The version iroh 0.98 introduced.
+    V2,
+    /// The version iroh-relay 1.6 introduced.
+    ///
+    /// Its handshake signature covers the dialed relay URL, so a relay can't replay it.
+    V3,
+}
+
+impl From<RelayProtocolVersion> for iroh::RelayProtocolVersion {
+    fn from(version: RelayProtocolVersion) -> Self {
+        match version {
+            RelayProtocolVersion::V1 => Self::V1,
+            RelayProtocolVersion::V2 => Self::V2,
+            RelayProtocolVersion::V3 => Self::V3,
+        }
+    }
+}
+
+/// The connection status of a single home relay, mirroring `iroh::endpoint::RelayStatus`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RelayStatus {
+    /// The relay's URL.
+    pub url: String,
+    /// Whether the endpoint is connected to the relay.
+    pub is_connected: bool,
+    /// The most recent connection error, for display only.
+    pub last_error: Option<String>,
+    /// The reason the relay denied this endpoint's authentication.
+    pub auth_denied_reason: Option<String>,
+    /// Whether the relay supports none of the protocol versions this endpoint offers.
+    pub is_protocol_incompatible: bool,
+}
+
+impl From<&iroh::endpoint::RelayStatus> for RelayStatus {
+    fn from(status: &iroh::endpoint::RelayStatus) -> Self {
+        Self {
+            url: status.url().to_string(),
+            is_connected: status.is_connected(),
+            last_error: status.last_error().map(|e| format!("{e:#}")),
+            auth_denied_reason: status.auth_denied_reason().map(str::to_string),
+            is_protocol_incompatible: status.is_protocol_incompatible(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -99,8 +99,10 @@ export declare class Endpoint {
   acceptNext(): Promise<Incoming | null>
   /** Watch for changes to this endpoint's address. */
   watchAddr(callback: (addr: EndpointAddr) => void): WatchHandle
-  /** Watch for changes to the connected relays. */
-  watchHomeRelay(callback: (relayUrls: Array<string>) => void): WatchHandle
+  /** Returns the connection status of each home relay. */
+  homeRelayStatus(): Array<RelayStatus>
+  /** Watch for changes to the connection status of the home relays. */
+  watchHomeRelay(callback: (statuses: Array<RelayStatus>) => void): WatchHandle
   /** Close the endpoint. */
   close(): Promise<void>
   /** True if the endpoint is closed. */
@@ -159,6 +161,13 @@ export declare class EndpointBuilder {
   alpns(alpns: Array<Uint8Array>): void
   /** Set the relay mode. */
   relayMode(mode: RelayMode): void
+  /**
+   * Sets the minimum relay protocol version. Defaults to `V1`.
+   *
+   * Relays without a version at or above it go unused, including the home
+   * relays of endpoints this one dials.
+   */
+  minRelayProtocolVersion(version: RelayProtocolVersion): void
   /** Set the address the endpoint binds to (`host:port`). */
   bindAddr(addr: string): void
   /** Bind the endpoint. */
@@ -355,6 +364,8 @@ export interface EndpointOptions {
   bindAddr?: string
   secretKey?: Uint8Array
   alpns?: Array<Uint8Array>
+  /** Minimum relay protocol version. Defaults to `V1`. */
+  minRelayProtocolVersion?: RelayProtocolVersion
 }
 
 /** Where an incoming connection came from. */
@@ -461,6 +472,34 @@ export interface RelayConfig {
   url: string
   quicPort?: number
   authToken?: string
+}
+
+/** A relay protocol version, mirroring `iroh::RelayProtocolVersion`. */
+export declare const enum RelayProtocolVersion {
+  /** The only version before iroh 0.98. */
+  V1 = 'V1',
+  /** The version iroh 0.98 introduced. */
+  V2 = 'V2',
+  /**
+   * The version iroh-relay 1.6 introduced.
+   *
+   * Its handshake signature covers the dialed relay URL, so a relay can't replay it.
+   */
+  V3 = 'V3',
+}
+
+/** The connection status of a single home relay, mirroring `iroh::endpoint::RelayStatus`. */
+export interface RelayStatus {
+  /** The relay's URL. */
+  url: string
+  /** Whether the endpoint is connected to the relay. */
+  isConnected: boolean
+  /** The most recent connection error, for display only. */
+  lastError?: string
+  /** The reason the relay denied this endpoint's authentication. */
+  authDeniedReason?: string
+  /** Whether the relay supports none of the protocol versions this endpoint offers. */
+  isProtocolIncompatible: boolean
 }
 
 /** Build options for [`ServicesClient`]. */

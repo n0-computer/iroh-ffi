@@ -274,7 +274,7 @@ final class EndpointTests: XCTestCase {
             func onChange(addr: EndpointAddr) async throws {}
         }
         final class RelayCb: HomeRelayCallback {
-            func onChange(relayUrls: [String]) async throws {}
+            func onChange(statuses: [RelayStatus]) async throws {}
         }
 
         let ep = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal()))
@@ -282,6 +282,27 @@ final class EndpointTests: XCTestCase {
         let h2 = ep.watchHomeRelay(callback: RelayCb())
         await h1.stop()
         await h2.stop()
+        try await ep.close()
+    }
+
+    func testEndpointHomeRelayStatusWithoutRelays() async throws {
+        let ep = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal()))
+        XCTAssertTrue(ep.homeRelayStatus().isEmpty)
+        try await ep.close()
+    }
+
+    func testEndpointMinRelayProtocolVersion() async throws {
+        let ep = try await Endpoint.bind(
+            options: EndpointOptions(preset: presetMinimal(), minRelayProtocolVersion: .v3)
+        )
+        try await ep.close()
+    }
+
+    func testEndpointBuilderMinRelayProtocolVersion() async throws {
+        let builder = EndpointBuilder()
+        builder.applyMinimal()
+        builder.minRelayProtocolVersion(version: .v3)
+        let ep = try await builder.bind()
         try await ep.close()
     }
 

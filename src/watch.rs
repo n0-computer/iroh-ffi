@@ -13,7 +13,7 @@ use iroh::Watcher;
 use n0_future::{StreamExt, task::AbortOnDropHandle};
 use tokio::sync::Mutex;
 
-use crate::{CallbackError, EndpointAddr};
+use crate::{CallbackError, EndpointAddr, RelayStatus};
 
 /// Callback invoked whenever the endpoint's [`EndpointAddr`] changes.
 #[uniffi::export(with_foreign)]
@@ -22,11 +22,11 @@ pub trait AddrChangeCallback: Send + Sync + 'static {
     async fn on_change(&self, addr: Arc<EndpointAddr>) -> Result<(), CallbackError>;
 }
 
-/// Callback invoked whenever the home-relay connection status list changes.
+/// Callback invoked whenever a home relay's connection status changes.
 #[uniffi::export(with_foreign)]
 #[async_trait::async_trait]
 pub trait HomeRelayCallback: Send + Sync + 'static {
-    async fn on_change(&self, relay_urls: Vec<String>) -> Result<(), CallbackError>;
+    async fn on_change(&self, statuses: Vec<RelayStatus>) -> Result<(), CallbackError>;
 }
 
 /// Handle to a running watcher task. Drop it (or call [`Self::stop`]) to
@@ -81,8 +81,8 @@ pub(crate) fn spawn_home_relay_watch(
     let task = handle.spawn(async move {
         let mut stream = endpoint.home_relay_status().stream();
         while let Some(statuses) = stream.next().await {
-            let urls: Vec<String> = statuses.into_iter().map(|s| s.url().to_string()).collect();
-            if let Err(err) = cb.on_change(urls).await {
+            let statuses = statuses.iter().map(RelayStatus::from).collect();
+            if let Err(err) = cb.on_change(statuses).await {
                 tracing::warn!("home relay callback error: {err:?}");
                 break;
             }

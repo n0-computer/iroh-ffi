@@ -56,6 +56,7 @@ n0-future = "0.3"
 tempfile = "3.4"
 tracing-subscriber = { version = "0.3.17", features = ["env-filter"] }
 tokio = { version = "1", features = ["full"] }
+iroh-relay = { version = "1.7.0", features = ["server"] }
 
 [profile.release]
 lto = true

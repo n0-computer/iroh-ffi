@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 import iroh
-from iroh import Endpoint, EndpointBuilder, EndpointOptions, EndpointTicket, RelayMode, preset_minimal, preset_n0
+from iroh import Endpoint, EndpointBuilder, EndpointOptions, EndpointTicket, RelayMode, RelayProtocolVersion, preset_minimal, preset_n0
 
 ALPN = b"iroh-ffi/test/0"
 
@@ -171,7 +171,7 @@ class _NoopAddrCb(iroh.AddrChangeCallback):
 
 
 class _NoopHomeRelayCb(iroh.HomeRelayCallback):
-    async def on_change(self, relay_urls):
+    async def on_change(self, statuses):
         pass
 
 
@@ -262,3 +262,24 @@ async def test_uni_stream():
     await server_task
     await client.close()
     await server.close()
+
+
+async def test_endpoint_min_relay_protocol_version():
+    ep = await Endpoint.bind(
+        EndpointOptions(preset=preset_minimal(), min_relay_protocol_version=RelayProtocolVersion.V3)
+    )
+    await ep.close()
+
+
+async def test_endpoint_builder_min_relay_protocol_version():
+    builder = EndpointBuilder()
+    builder.apply_minimal()
+    builder.min_relay_protocol_version(RelayProtocolVersion.V3)
+    ep = await builder.bind()
+    await ep.close()
+
+
+async def test_endpoint_home_relay_status_without_relays():
+    ep = await Endpoint.bind(EndpointOptions(preset=preset_minimal()))
+    assert ep.home_relay_status() == []
+    await ep.close()

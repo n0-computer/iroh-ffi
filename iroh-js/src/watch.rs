@@ -6,7 +6,7 @@ use napi::{
 use napi_derive::napi;
 use tokio::sync::Mutex;
 
-use crate::{EndpointAddr, PathEvent, PathSnapshot};
+use crate::{EndpointAddr, PathEvent, PathSnapshot, RelayStatus};
 
 /// Handle to a running watcher task. Call `stop()` (or drop) to unregister.
 #[napi]
@@ -48,14 +48,14 @@ pub(crate) fn spawn_watch_addr(
 
 pub(crate) fn spawn_home_relay_watch(
     endpoint: iroh::Endpoint,
-    cb: ThreadsafeFunction<Vec<String>>,
+    cb: ThreadsafeFunction<Vec<RelayStatus>>,
 ) -> WatchHandle {
     let task = spawn(async move {
         use iroh::Watcher;
         let mut stream = endpoint.home_relay_status().stream();
         while let Some(statuses) = stream.next().await {
-            let urls: Vec<String> = statuses.into_iter().map(|s| s.url().to_string()).collect();
-            cb.call(Ok(urls), ThreadsafeFunctionCallMode::NonBlocking);
+            let statuses = statuses.iter().map(RelayStatus::from).collect();
+            cb.call(Ok(statuses), ThreadsafeFunctionCallMode::NonBlocking);
         }
     });
     WatchHandle::new(AbortOnDropHandle::new(task))
