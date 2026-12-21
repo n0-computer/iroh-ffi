@@ -56,6 +56,8 @@ jobs:
         tag_name: ${{ env.RELEASE_VERSION }}
         name: ${{ env.RELEASE_VERSION }}
         draft: false
+        # v2.0.0-rc.1 and the like: a GitHub pre-release, never "Latest".
+        prerelease: ${{ contains(env.RELEASE_VERSION, '-') }}
 
   build-and-publish-libs:
     name: Build & publish release libraries
