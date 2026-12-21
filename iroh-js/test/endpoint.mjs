@@ -169,10 +169,14 @@ suite('endpoint', () => {
     const ep = await bindMinimal()
     const h1 = ep.watchAddr(() => {})
     const h2 = ep.watchHomeRelay(() => {})
-    const h3 = ep.watchNetworkChange(() => {})
     await h1.stop()
     await h2.stop()
-    await h3.stop()
+    await ep.close()
+  })
+
+  test('networkChange resolves on a bound endpoint', async () => {
+    const ep = await bindMinimal()
+    await ep.networkChange()
     await ep.close()
   })
 

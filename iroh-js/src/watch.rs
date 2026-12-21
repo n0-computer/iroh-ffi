@@ -61,19 +61,6 @@ pub(crate) fn spawn_home_relay_watch(
     WatchHandle::new(AbortOnDropHandle::new(task))
 }
 
-pub(crate) fn spawn_network_change_watch(
-    endpoint: iroh::Endpoint,
-    cb: ThreadsafeFunction<()>,
-) -> WatchHandle {
-    let task = spawn(async move {
-        loop {
-            endpoint.network_change().await;
-            cb.call(Ok(()), ThreadsafeFunctionCallMode::NonBlocking);
-        }
-    });
-    WatchHandle::new(AbortOnDropHandle::new(task))
-}
-
 pub(crate) fn spawn_paths_watch(
     conn: iroh::endpoint::Connection,
     cb: ThreadsafeFunction<Vec<PathSnapshot>>,

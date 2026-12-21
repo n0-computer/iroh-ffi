@@ -8,8 +8,8 @@ use tokio::sync::Mutex;
 
 use crate::{
     AddrChangeCallback, CallbackError, Connecting, EndpointAddr, EndpointId, HomeRelayCallback,
-    Incoming, IrohError, NetworkChangeCallback, PathChangeCallback, PathEventCallback,
-    PathSnapshot, RelayConfig, RelayMode, SecretKey, Side, WatchHandle, path, watch,
+    Incoming, IrohError, PathChangeCallback, PathEventCallback, PathSnapshot, RelayConfig,
+    RelayMode, SecretKey, Side, WatchHandle, path, watch,
 };
 
 /// A mutable handle to an endpoint builder, handed to [`Preset::apply`].
@@ -485,6 +485,15 @@ impl Endpoint {
         self.inner.online().await;
     }
 
+    /// Notifies iroh that the network may have changed.
+    ///
+    /// Android doesn't report network changes to native code, so call this
+    /// from the app's connectivity callbacks there.
+    #[uniffi::method(async_runtime = "tokio")]
+    pub async fn network_change(&self) {
+        self.inner.network_change().await;
+    }
+
     /// Insert (or replace) a relay configuration at runtime.
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn insert_relay(&self, config: RelayConfig) -> Result<(), IrohError> {
@@ -550,19 +559,6 @@ impl Endpoint {
     /// is currently connected to changes.
     pub fn watch_home_relay(&self, callback: Arc<dyn HomeRelayCallback>) -> Arc<WatchHandle> {
         Arc::new(watch::spawn_home_relay_watch(
-            &self.tokio_handle,
-            self.inner.clone(),
-            callback,
-        ))
-    }
-
-    /// Register a callback that fires every time the underlying network stack
-    /// reports a change (interface up/down, NAT change, roaming, etc.).
-    pub fn watch_network_change(
-        &self,
-        callback: Arc<dyn NetworkChangeCallback>,
-    ) -> Arc<WatchHandle> {
-        Arc::new(watch::spawn_network_change_watch(
             &self.tokio_handle,
             self.inner.clone(),
             callback,
@@ -960,6 +956,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_network_change() {
+        let ep = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_minimal()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        ep.network_change().await;
+        ep.close().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn test_bind() {
         let ep = Endpoint::bind(EndpointOptions {
             preset: Some(crate::preset_minimal()),
@@ -1234,14 +1242,6 @@ mod tests {
                 Ok(())
             }
         }
-        struct NoopNet;
-        #[async_trait::async_trait]
-        impl NetworkChangeCallback for NoopNet {
-            async fn on_change(&self) -> Result<(), CallbackError> {
-                Ok(())
-            }
-        }
-
         let ep = Endpoint::bind(EndpointOptions {
             preset: Some(crate::preset_minimal()),
             ..Default::default()
@@ -1253,10 +1253,8 @@ mod tests {
         std::thread::spawn(move || {
             let h1 = ep_bg.watch_addr(Arc::new(NoopAddr));
             let h2 = ep_bg.watch_home_relay(Arc::new(NoopRelay));
-            let h3 = ep_bg.watch_network_change(Arc::new(NoopNet));
             drop(h1);
             drop(h2);
-            drop(h3);
         })
         .join()
         .unwrap();
