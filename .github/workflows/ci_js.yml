@@ -502,7 +502,9 @@ jobs:
       - uses: vmactions/freebsd-vm@v1
         with:
           usesh: true
-          version: 15.1
+          # Built on 14 so the binaries also load on 14: a 15 build can need
+          # libc symbols 14 lacks. Keep the sysroot below on the same release.
+          version: 14.5
           prepare: |
             pkg install -y node24 npm rustup-init zig
             npm install -g corepack --force
@@ -514,7 +516,7 @@ jobs:
             # aarch64-freebsd base libraries for the cross link (devstat, kvm,
             # memstat, procstat) are not bundled by zig; use the release sysroot.
             curl -sSL -o /tmp/base-arm64.txz \
-              https://download.freebsd.org/releases/arm64/aarch64/15.1-RELEASE/base.txz
+              https://download.freebsd.org/releases/arm64/aarch64/14.5-RELEASE/base.txz
             mkdir -p /tmp/freebsd-arm64
             tar xf /tmp/base-arm64.txz -C /tmp/freebsd-arm64
             mkdir -p "$HOME/zigshim"
@@ -572,6 +574,7 @@ jobs:
       - test-linux-aarch64-gnu-binding
       - test-linux-aarch64-musl-binding
       - test-linux-arm-gnueabihf-binding
+      - freebsd
     steps:
       - uses: actions/checkout@v5
       - name: Setup node
