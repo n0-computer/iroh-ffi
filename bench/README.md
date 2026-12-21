@@ -48,7 +48,7 @@ python3 bench/compare.py bench/results/a.jsonl bench/results/b.jsonl
 `run.sh` skips any language whose toolchain is missing:
 
 - **JS**: run `yarn install` in `iroh-js` first. bun runs too if it's installed.
-- **Python**: activate a virtualenv with `maturin` installed (`pip install maturin`).
+- **Python**: `run.sh` creates a virtualenv with `maturin` under the cargo target dir.
 - **Kotlin**: needs JDK 17 or 21. On macOS, `brew install --cask temurin@17`;
   `run.sh` finds it with `/usr/libexec/java_home`. The script regenerates
   `iroh_ffi.kt` from the release library, then restores the committed copy.
@@ -58,3 +58,28 @@ For a quick smoke run: `BENCH_BULK_MB=16 BENCH_SMALL_MB=2 BENCH_RPC=100 BENCH_RU
 
 Loopback numbers on a laptop are noisy. Compare runs taken back to back on an
 idle machine, and treat differences under ~10% as noise.
+
+## In CI
+
+`.github/workflows/bench.yml` runs on PRs that touch the Rust crates, the
+uniffi config, or the bench itself. It checks out the PR and its base side by
+side on one runner, builds both with the `ci` profile (release without LTO),
+and runs `bench/ci-compare.sh`. That script alternates base and head runs for
+`BENCH_ROUNDS` paired rounds and writes a table to the job summary. The table
+gives the median of each round's change, so drift on the machine cancels out.
+
+- Rust, JS, Python and Kotlin run on Linux. Swift runs on a macOS runner only
+  when `uniffi.toml`, `Cargo.lock`, or the Swift sources change.
+- If the base has no harness (for example, the PR that adds it), head is
+  compared with itself. That A/A run shows the runner's noise floor.
+- **Report only for now.** Slowdowns beyond `BENCH_WARN_BELOW` (7%) are marked
+  ⚠️, and nothing fails. Once we've seen the noise floor on CI, set
+  `BENCH_FAIL_BELOW` in the workflow, likely around 15%. A slowdown past it
+  then gets one more round, and fails the check only if it repeats.
+
+To run the same comparison locally against another checkout:
+
+```sh
+git worktree add ../iroh-ffi-main main
+bench/ci-compare.sh ../iroh-ffi-main . rust js python kotlin
+```

@@ -1,0 +1,133 @@
+name: Bench
+
+# Throughput comparison of a PR against its base, on one machine. Builds both
+# sides with the `ci` profile, then alternates base/head runs for several
+# rounds and writes a table to the job summary. Report-only for now: set
+# BENCH_FAIL_BELOW (a percent) to make slowdowns beyond it fail the check.
+# See bench/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Base ref to compare against"
+        default: main
+  pull_request:
+    paths:
+      - "src/**"
+      - "iroh-js/src/**"
+      - "iroh-js/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "uniffi.toml"
+      - "pyproject.toml"
+      - "bench/**"
+      - "kotlin/lib/src/test/kotlin/computer/iroh/ThroughputBench.kt"
+      - "IrohLib/**"
+      - "make_swift.sh"
+      - ".github/workflows/bench.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  BENCH_ROUNDS: "3"
+  BENCH_RUNS: "1"
+  BENCH_BULK_MB: "64"
+  BENCH_SMALL_MB: "8"
+  BENCH_RPC: "500"
+  BENCH_WARN_BELOW: "7"
+  # BENCH_FAIL_BELOW: "15"   # off until we know the noise floor on CI
+
+jobs:
+  changes:
+    name: Bench - detect Swift changes
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      swift: ${{ steps.filter.outputs.swift }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          base: ${{ github.event.pull_request.base.sha || inputs.base }}
+          filters: |
+            swift:
+              - "uniffi.toml"
+              - "Cargo.lock"
+              - "IrohLib/**"
+              - "make_swift.sh"
+              - "bench/swift/**"
+
+  throughput:
+    name: Bench - throughput (rust, js, python, kotlin)
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: head
+          submodules: recursive
+      - uses: actions/checkout@v5
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.sha || inputs.base }}
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            base -> target
+            head -> target
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Enable corepack (yarn)
+        run: npm install -g corepack --force && corepack enable
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: yarn install
+        run: |
+          for side in base head; do
+            (cd "$side/iroh-js" && yarn install)
+          done
+      - name: Compare
+        # The bench only needs :lib; hiding the SDK makes settings.gradle.kts
+        # skip the Android projects.
+        env:
+          ANDROID_HOME: ""
+          ANDROID_SDK_ROOT: ""
+        run: head/bench/ci-compare.sh base head rust js python kotlin
+
+  throughput-swift:
+    name: Bench - throughput (swift)
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
+    runs-on: blacksmith-6vcpu-macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: head
+          submodules: recursive
+      - uses: actions/checkout@v5
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.sha || inputs.base }}
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            base -> target
+            head -> target
+      - name: Compare
+        run: head/bench/ci-compare.sh base head rust swift

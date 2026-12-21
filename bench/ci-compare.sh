@@ -34,17 +34,23 @@ COMPARE="$HEAD/bench/compare.py"
 
 summary() { if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then tee -a "$GITHUB_STEP_SUMMARY"; else cat; fi; }
 
-for side in "$BASE" "$HEAD"; do
-  if [ ! -x "$side/bench/run.sh" ]; then
-    printf '### Throughput\n\nSkipped: %s has no bench/run.sh, so there is nothing to compare against.\n' \
-      "$([ "$side" = "$BASE" ] && echo base || echo head)" | summary
-    exit 0
-  fi
-done
+if [ ! -x "$HEAD/bench/run.sh" ]; then
+  printf '### Throughput\n\nSkipped: head has no bench/run.sh.\n' | summary
+  exit 0
+fi
+NOTE=""
+if [ ! -x "$BASE/bench/run.sh" ]; then
+  # Base predates the harness (e.g. the PR that adds it). Compare head with
+  # itself instead: an A/A run, which shows this machine's noise floor.
+  BASE="$HEAD"
+  NOTE="**A/A run:** the base has no bench harness, so the head is compared with itself. Every Δ here is noise."
+fi
 
 echo "==> building base and head ($BENCH_PROFILE)" >&2
 (cd "$BASE" && BENCH_PHASE=build bench/run.sh base $LANGS) || exit 1
-(cd "$HEAD" && BENCH_PHASE=build bench/run.sh head $LANGS) || exit 1
+if [ "$BASE" != "$HEAD" ]; then
+  (cd "$HEAD" && BENCH_PHASE=build bench/run.sh head $LANGS) || exit 1
+fi
 
 run_round() {
   local r=$1
@@ -69,10 +75,11 @@ if [ -n "$FAIL" ] && ! compare "$n" >/dev/null; then
 fi
 
 {
-  echo "### Throughput: head vs base"
+  echo "### Throughput: head vs base ($LANGS)"
   echo
   echo "Profile \`$BENCH_PROFILE\`, loopback, both endpoints in one process, $n paired rounds on one machine. Details: \`bench/README.md\`."
   echo
+  if [ -n "$NOTE" ]; then echo "$NOTE"; echo; fi
 } | summary
 compare "$n" | summary
 exit "${PIPESTATUS[0]}"
