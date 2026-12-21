@@ -620,6 +620,9 @@ if [ "$(uname -s)" != "Darwin" ]; then
   exit 1
 fi
 
+echo "==> versions: every binding ships the same version"
+python3 scripts/release/bump_version.py --check
+
 echo "==> swift: build + verify layout + iOS sim test + same-host zip determinism"
 cargo make swift-xcframework >/dev/null
 cargo make verify-swift-xcframework >/dev/null
