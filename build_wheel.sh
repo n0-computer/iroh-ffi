@@ -14,8 +14,6 @@ case "${1:-manylinux}" in
 esac
 
 # Install rust
-# Note: this adds cargo to PATH, which is needed since uniffi-bindgen
-# needs to be built from source on musllinux.
 curl --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
 source $HOME/.cargo/env
 
@@ -24,7 +22,7 @@ PATH=/opt/python/cp311-cp311/bin:$PATH
 export PATH
 
 # Install our build tools
-pip install maturin uniffi-bindgen
+pip install maturin
 
 # Build the wheel
 maturin build --release $COMPAT_ARGS

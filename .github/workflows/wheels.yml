@@ -63,10 +63,10 @@ jobs:
         include:
           - release-arch: x86_64
             container-image: quay.io/pypa/musllinux_1_2_x86_64
-            runner: [self-hosted, linux, X64]
+            runner: blacksmith-8vcpu-ubuntu-2404
           - release-arch: aarch64
             container-image: quay.io/pypa/musllinux_1_2_aarch64
-            runner: [self-hosted, linux, ARM64]
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
     steps:
       - uses: actions/checkout@v5
       # Run the script in docker since the host is glibc
@@ -126,10 +126,10 @@ jobs:
       matrix:
         include:
           - release-arch: x86_64
-            runner: [self-hosted, linux, X64]
+            runner: blacksmith-8vcpu-ubuntu-2404
             platform: linux/amd64
           - release-arch: aarch64
-            runner: [self-hosted, linux, ARM64]
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
             platform: linux/arm64
     steps:
       - uses: actions/download-artifact@v4
