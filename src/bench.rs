@@ -120,7 +120,9 @@ fn report(scenario: &str, mut runs: Vec<(f64, f64)>, bytes: usize, ops: usize) {
     println!("{out}}}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+// Current-thread, like the runtime uniffi's `tokio` feature (async-compat)
+// runs every binding's futures on, so the numbers are comparable.
+#[tokio::test]
 #[ignore = "benchmark; run explicitly with --ignored --nocapture"]
 async fn throughput() {
     let bulk_mb = env("BENCH_BULK_MB", 128);
