@@ -69,8 +69,6 @@
     "@number0/iroh-linux-x64-gnu": "1.1.0",
     "@number0/iroh-linux-x64-musl": "1.1.0",
     "@number0/iroh-win32-arm64-msvc": "1.1.0",
-    "@number0/iroh-win32-x64-msvc": "1.1.0",
-    "@number0/iroh-freebsd-arm64": "1.2.0",
-    "@number0/iroh-freebsd-x64": "1.2.0"
+    "@number0/iroh-win32-x64-msvc": "1.1.0"
   }
 }

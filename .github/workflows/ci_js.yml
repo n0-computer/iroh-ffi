@@ -504,9 +504,9 @@ jobs:
           usesh: true
           # Built on 14 so the binaries also load on 14: a 15 build can need
           # libc symbols 14 lacks. Keep the sysroot below on the same release.
-          version: 14.5
+          release: "14.5"
           prepare: |
-            pkg install -y node24 npm rustup-init zig
+            pkg install -y node24 npm-node24 rustup-init zig
             npm install -g corepack --force
             corepack enable
           run: |
