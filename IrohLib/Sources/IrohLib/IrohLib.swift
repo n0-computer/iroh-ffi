@@ -3078,7 +3078,7 @@ public func FfiConverterTypeEndpointBuilder_lift(_ handle: UInt64) throws -> End
 public protocol EndpointIdProtocol: AnyObject, Sendable {
     
     /**
-     * Short, base32 prefix of the [`EndpointId`].
+     * Short lowercase hexadecimal prefix.
      */
     func fmtShort()  -> String
     
@@ -3163,7 +3163,7 @@ public static func fromBytes(bytes: Data)throws  -> EndpointId  {
 }
     
     /**
-     * Parse an [`EndpointId`] from its base32 representation.
+     * Parse an [`EndpointId`] from a hexadecimal or base32 representation.
      */
 public static func fromString(s: String)throws  -> EndpointId  {
     return try  FfiConverterTypeEndpointId_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
@@ -3177,7 +3177,7 @@ public static func fromString(s: String)throws  -> EndpointId  {
 
     
     /**
-     * Short, base32 prefix of the [`EndpointId`].
+     * Short lowercase hexadecimal prefix.
      */
 open func fmtShort() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -9861,7 +9861,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_iroherror_message() != 34263) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointid_fmt_short() != 28024) {
+    if (uniffi_iroh_ffi_checksum_method_endpointid_fmt_short() != 50140) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointid_to_bytes() != 57411) {
@@ -9957,7 +9957,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_bytes() != 20129) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_string() != 60066) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_string() != 9421) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_constructor_secretkey_from_bytes() != 26281) {
