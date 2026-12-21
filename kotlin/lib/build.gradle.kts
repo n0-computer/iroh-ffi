@@ -106,3 +106,7 @@ mavenPublishing {
         }
     }
 }
+
+dokka {
+    moduleName.set("iroh")
+}

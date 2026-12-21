@@ -130,7 +130,15 @@ other musl-based distributions (#297).
 
 ### Kotlin / JVM and Android (`computer.iroh:iroh`, `computer.iroh:iroh-android`)
 
-No source changes beyond [every language](#every-language).
+Besides the changes for [every language](#every-language):
+
+**`EndpointOptions` has two new fields before `protocols`:**
+`minRelayProtocolVersion` and `keyExchange` (#328, #329). A call that passes
+`protocols` by position no longer compiles. Pass it by name:
+
+```kotlin
+EndpointOptions(preset = presetN0(), protocols = mapOf(alpn to creator))
+```
 
 - **Android:** the AAR now depends on JNA 5.17.0, whose native libraries are
   aligned to 16 KiB pages on every ABI. Google Play requires that for apps

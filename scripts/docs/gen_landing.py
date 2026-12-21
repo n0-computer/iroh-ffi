@@ -53,10 +53,12 @@ def main() -> None:
                 f'<a class="extra" href="{html.escape(e["url"])}">'
                 f'{html.escape(e["label"])} ↗</a>'
             )
+        # A card holds two links side by side: nesting one <a> in another is
+        # invalid HTML and browsers split the card in two.
         cards.append(
-            f'<a class="card" href="{html.escape(l["docs"])}">'
+            f'<div class="card"><a href="{html.escape(l["docs"])}">'
             f"<h3>{html.escape(l['name'])}</h3>"
-            f"<span>API reference →</span>{extra}</a>"
+            f"<span>API reference →</span></a>{extra}</div>"
         )
 
     page = f"""<!doctype html>
@@ -73,8 +75,8 @@ def main() -> None:
   .ver {{ color: #888; margin-top: 0; }}
   .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,1fr));
             gap: 1rem; margin: 2rem 0; }}
-  .card {{ display: block; padding: 1rem 1.2rem; border: 1px solid #8884;
-           border-radius: 10px; text-decoration: none; color: inherit; }}
+  .card {{ padding: 1rem 1.2rem; border: 1px solid #8884; border-radius: 10px; }}
+  .card a {{ display: block; text-decoration: none; color: inherit; }}
   .card:hover {{ border-color: #888; }}
   .card h3 {{ margin: 0 0 .3rem; }}
   .card span {{ color: #2a7ae2; font-size: .9rem; }}
@@ -89,7 +91,7 @@ def main() -> None:
 </head>
 <body>
 <h1>iroh-ffi</h1>
-<p class="ver">iroh {html.escape(version)} &middot; bindings for Swift, Kotlin, Python &amp; JavaScript</p>
+<p class="ver">Version {html.escape(version)} &middot; bindings for Swift, Kotlin, Python &amp; JavaScript</p>
 <p>A minimal FFI mirroring the iroh 1.0 API. Pick a language for its full API reference:</p>
 <div class="cards">{"".join(cards)}</div>
 <h2>Feature support</h2>
@@ -108,7 +110,7 @@ def main() -> None:
     out = REPO / "site" / "index.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page)
-    print(f"wrote {out} (iroh {version}, {len(langs)} languages, {len(features)} features)")
+    print(f"wrote {out} (version {version}, {len(langs)} languages, {len(features)} features)")
 
 
 if __name__ == "__main__":
