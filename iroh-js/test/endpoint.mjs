@@ -174,6 +174,12 @@ suite('endpoint', () => {
     await ep.close()
   })
 
+  test('homeRelayStatus is empty without relays', async () => {
+    const ep = await bindMinimal()
+    assert.deepStrictEqual(ep.homeRelayStatus(), [])
+    await ep.close()
+  })
+
   test('endpoint binds with a minimum relay protocol version', async () => {
     const b = Endpoint.builder()
     presetMinimal(b)

@@ -1,6 +1,7 @@
 use std::{collections::HashMap, fmt::Debug, str::FromStr, sync::Arc};
 
 use iroh::{
+    Watcher as _,
     endpoint::{self, presets, presets::Preset as _},
     protocol::AcceptError,
 };
@@ -9,7 +10,7 @@ use tokio::sync::Mutex;
 use crate::{
     AddrChangeCallback, CallbackError, Connecting, EndpointAddr, EndpointId, HomeRelayCallback,
     Incoming, IrohError, PathChangeCallback, PathEventCallback, PathSnapshot, RelayConfig,
-    RelayMode, RelayProtocolVersion, SecretKey, Side, WatchHandle, path, watch,
+    RelayMode, RelayProtocolVersion, RelayStatus, SecretKey, Side, WatchHandle, path, watch,
 };
 
 /// A mutable handle to an endpoint builder, handed to [`Preset::apply`].
@@ -569,8 +570,13 @@ impl Endpoint {
         ))
     }
 
-    /// Register a callback that fires whenever the list of relays this endpoint
-    /// is currently connected to changes.
+    /// Returns the connection status of each home relay.
+    pub fn home_relay_status(&self) -> Vec<RelayStatus> {
+        let statuses = self.inner.home_relay_status().get();
+        statuses.iter().map(RelayStatus::from).collect()
+    }
+
+    /// Calls `callback` whenever a home relay's connection status changes.
     pub fn watch_home_relay(&self, callback: Arc<dyn HomeRelayCallback>) -> Arc<WatchHandle> {
         Arc::new(watch::spawn_home_relay_watch(
             &self.tokio_handle,
@@ -1182,9 +1188,16 @@ mod tests {
 
     #[tokio::test]
     async fn test_min_relay_protocol_version_rejects_older_relay() {
-        use iroh::Watcher;
         use iroh_relay::server::{RelayConfig, Server, ServerConfig};
-        use n0_future::StreamExt;
+
+        struct StatusSender(tokio::sync::mpsc::UnboundedSender<Vec<RelayStatus>>);
+        #[async_trait::async_trait]
+        impl HomeRelayCallback for StatusSender {
+            async fn on_change(&self, statuses: Vec<RelayStatus>) -> Result<(), CallbackError> {
+                let _ = self.0.send(statuses);
+                Ok(())
+            }
+        }
 
         let mut config = ServerConfig::default();
         config.relay = Some(RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
@@ -1205,20 +1218,31 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(10), default.online())
             .await
             .expect("the relay offers V2, so the default endpoint comes online");
+        let statuses = default.home_relay_status();
+        assert_eq!(statuses.len(), 1);
+        assert!(statuses[0].is_connected);
 
         let v3 = bind(Some(RelayProtocolVersion::V3)).await.unwrap();
-        let mut statuses = v3.inner.home_relay_status().stream();
-        let is_incompatible = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while let Some(statuses) = statuses.next().await {
-                if statuses.iter().any(|s| s.is_protocol_incompatible()) {
-                    return true;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let _watch = v3.watch_home_relay(Arc::new(StatusSender(tx)));
+        let incompatible = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(statuses) = rx.recv().await {
+                if let Some(status) = statuses.into_iter().find(|s| s.is_protocol_incompatible) {
+                    return Some(status);
                 }
             }
-            false
+            None
         })
         .await
-        .expect("the relay is never reported as lacking V3");
-        assert!(is_incompatible);
+        .expect("the relay is never reported as lacking V3")
+        .expect("the home relay watch ended");
+        assert!(!incompatible.is_connected);
+        assert!(incompatible.last_error.is_some());
+        assert!(
+            v3.home_relay_status()
+                .iter()
+                .any(|s| s.is_protocol_incompatible)
+        );
 
         default.close().await.unwrap();
         v3.close().await.unwrap();
@@ -1297,7 +1321,7 @@ mod tests {
         struct NoopRelay;
         #[async_trait::async_trait]
         impl HomeRelayCallback for NoopRelay {
-            async fn on_change(&self, _: Vec<String>) -> Result<(), CallbackError> {
+            async fn on_change(&self, _: Vec<RelayStatus>) -> Result<(), CallbackError> {
                 Ok(())
             }
         }

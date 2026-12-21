@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 private val ALPN = "iroh-ffi/test/0".toByteArray()
 
@@ -164,10 +165,16 @@ class EndpointTest {
             override suspend fun onChange(addr: EndpointAddr) {}
         })
         val h2 = ep.watchHomeRelay(object : HomeRelayCallback {
-            override suspend fun onChange(relayUrls: List<String>) {}
+            override suspend fun onChange(statuses: List<RelayStatus>) {}
         })
         h1.stop()
         h2.stop()
+        ep.shutdown()
+    }
+
+    @Test fun endpointHomeRelayStatusWithoutRelays() = runBlocking {
+        val ep = Endpoint.bind(EndpointOptions(preset = presetMinimal()))
+        assertTrue(ep.homeRelayStatus().isEmpty())
         ep.shutdown()
     }
 

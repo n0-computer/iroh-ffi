@@ -171,7 +171,7 @@ class _NoopAddrCb(iroh.AddrChangeCallback):
 
 
 class _NoopHomeRelayCb(iroh.HomeRelayCallback):
-    async def on_change(self, relay_urls):
+    async def on_change(self, statuses):
         pass
 
 
@@ -276,4 +276,10 @@ async def test_endpoint_builder_min_relay_protocol_version():
     builder.apply_minimal()
     builder.min_relay_protocol_version(RelayProtocolVersion.V3)
     ep = await builder.bind()
+    await ep.close()
+
+
+async def test_endpoint_home_relay_status_without_relays():
+    ep = await Endpoint.bind(EndpointOptions(preset=preset_minimal()))
+    assert ep.home_relay_status() == []
     await ep.close()

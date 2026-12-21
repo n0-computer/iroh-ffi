@@ -5,7 +5,9 @@ use napi::{bindgen_prelude::*, threadsafe_function::ThreadsafeFunction};
 use napi_derive::napi;
 use tokio::sync::Mutex;
 
-use crate::{EndpointAddr, RelayMode, RelayProtocolVersion, SecretKey, WatchHandle, path, watch};
+use crate::{
+    EndpointAddr, RelayMode, RelayProtocolVersion, RelayStatus, SecretKey, WatchHandle, path, watch,
+};
 
 /// A mutable handle to an endpoint builder.
 ///
@@ -512,9 +514,17 @@ impl Endpoint {
         watch::spawn_watch_addr(self.inner.clone(), callback)
     }
 
-    /// Watch for changes to the connected relays.
-    #[napi(ts_args_type = "callback: (relayUrls: Array<string>) => void")]
-    pub fn watch_home_relay(&self, callback: ThreadsafeFunction<Vec<String>>) -> WatchHandle {
+    /// Returns the connection status of each home relay.
+    #[napi]
+    pub fn home_relay_status(&self) -> Vec<RelayStatus> {
+        use iroh::Watcher;
+        let statuses = self.inner.home_relay_status().get();
+        statuses.iter().map(RelayStatus::from).collect()
+    }
+
+    /// Watch for changes to the connection status of the home relays.
+    #[napi(ts_args_type = "callback: (statuses: Array<RelayStatus>) => void")]
+    pub fn watch_home_relay(&self, callback: ThreadsafeFunction<Vec<RelayStatus>>) -> WatchHandle {
         watch::spawn_home_relay_watch(self.inner.clone(), callback)
     }
 

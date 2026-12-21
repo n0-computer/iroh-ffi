@@ -2011,6 +2011,11 @@ public protocol EndpointProtocol: AnyObject, Sendable {
     func connectPending(addr: EndpointAddr, alpn: Data) async throws  -> Connecting
     
     /**
+     * Returns the connection status of each home relay.
+     */
+    func homeRelayStatus()  -> [RelayStatus]
+    
+    /**
      * The [`EndpointId`] of this endpoint.
      */
     func id()  -> EndpointId
@@ -2081,8 +2086,7 @@ public protocol EndpointProtocol: AnyObject, Sendable {
     func watchAddr(callback: AddrChangeCallback)  -> WatchHandle
     
     /**
-     * Register a callback that fires whenever the list of relays this endpoint
-     * is currently connected to changes.
+     * Calls `callback` whenever a home relay's connection status changes.
      */
     func watchHomeRelay(callback: HomeRelayCallback)  -> WatchHandle
     
@@ -2295,6 +2299,18 @@ open func connectPending(addr: EndpointAddr, alpn: Data)async throws  -> Connect
 }
     
     /**
+     * Returns the connection status of each home relay.
+     */
+open func homeRelayStatus() -> [RelayStatus]  {
+    return try!  FfiConverterSequenceTypeRelayStatus.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_method_endpoint_home_relay_status(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The [`EndpointId`] of this endpoint.
      */
 open func id() -> EndpointId  {
@@ -2495,8 +2511,7 @@ open func watchAddr(callback: AddrChangeCallback) -> WatchHandle  {
 }
     
     /**
-     * Register a callback that fires whenever the list of relays this endpoint
-     * is currently connected to changes.
+     * Calls `callback` whenever a home relay's connection status changes.
      */
 open func watchHomeRelay(callback: HomeRelayCallback) -> WatchHandle  {
     return try!  FfiConverterTypeWatchHandle_lift(try! rustCall() {
@@ -3497,15 +3512,15 @@ public func FfiConverterTypeEndpointTicket_lift(_ handle: UInt64) throws -> Endp
 
 
 /**
- * Callback invoked whenever the home-relay connection status list changes.
+ * Callback invoked whenever a home relay's connection status changes.
  */
 public protocol HomeRelayCallback: AnyObject, Sendable {
     
-    func onChange(relayUrls: [String]) async throws 
+    func onChange(statuses: [RelayStatus]) async throws 
     
 }
 /**
- * Callback invoked whenever the home-relay connection status list changes.
+ * Callback invoked whenever a home relay's connection status changes.
  */
 open class HomeRelayCallbackImpl: HomeRelayCallback, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -3560,12 +3575,12 @@ open class HomeRelayCallbackImpl: HomeRelayCallback, @unchecked Sendable {
     
 
     
-open func onChange(relayUrls: [String])async throws   {
+open func onChange(statuses: [RelayStatus])async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_homerelaycallback_on_change(
-                        self.uniffiCloneHandle(),FfiConverterSequenceString.lower(relayUrls)
+                        self.uniffiCloneHandle(),FfiConverterSequenceTypeRelayStatus.lower(statuses)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -3606,12 +3621,12 @@ fileprivate struct UniffiCallbackInterfaceHomeRelayCallback {
         },
         onChange: { (
             uniffiHandle: UInt64,
-            relayUrls: RustBuffer,
+            statuses: RustBuffer,
             uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            nonisolated(unsafe) let relayUrls = relayUrls
+            nonisolated(unsafe) let statuses = statuses
 
             let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
@@ -3619,7 +3634,7 @@ fileprivate struct UniffiCallbackInterfaceHomeRelayCallback {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return try await uniffiObj.onChange(
-                     relayUrls: try FfiConverterSequenceString.lift(relayUrls)
+                     statuses: try FfiConverterSequenceTypeRelayStatus.lift(statuses)
                 )
             }
 
@@ -7996,6 +8011,105 @@ public func FfiConverterTypeRelayConfig_lift(_ buf: RustBuffer) throws -> RelayC
 
 
 /**
+ * The connection status of a single home relay, mirroring `iroh::endpoint::RelayStatus`.
+ */
+public struct RelayStatus: Equatable, Hashable {
+    /**
+     * The relay's URL.
+     */
+    public var url: String
+    /**
+     * Whether the endpoint is connected to the relay.
+     */
+    public var isConnected: Bool
+    /**
+     * The most recent connection error, for display only.
+     */
+    public var lastError: String?
+    /**
+     * The reason the relay denied this endpoint's authentication.
+     */
+    public var authDeniedReason: String?
+    /**
+     * Whether the relay supports none of the protocol versions this endpoint offers.
+     */
+    public var isProtocolIncompatible: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The relay's URL.
+         */url: String, 
+        /**
+         * Whether the endpoint is connected to the relay.
+         */isConnected: Bool, 
+        /**
+         * The most recent connection error, for display only.
+         */lastError: String?, 
+        /**
+         * The reason the relay denied this endpoint's authentication.
+         */authDeniedReason: String?, 
+        /**
+         * Whether the relay supports none of the protocol versions this endpoint offers.
+         */isProtocolIncompatible: Bool) {
+        self.url = url
+        self.isConnected = isConnected
+        self.lastError = lastError
+        self.authDeniedReason = authDeniedReason
+        self.isProtocolIncompatible = isProtocolIncompatible
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RelayStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRelayStatus: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RelayStatus {
+        return
+            try RelayStatus(
+                url: FfiConverterString.read(from: &buf), 
+                isConnected: FfiConverterBool.read(from: &buf), 
+                lastError: FfiConverterOptionString.read(from: &buf), 
+                authDeniedReason: FfiConverterOptionString.read(from: &buf), 
+                isProtocolIncompatible: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RelayStatus, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterBool.write(value.isConnected, into: &buf)
+        FfiConverterOptionString.write(value.lastError, into: &buf)
+        FfiConverterOptionString.write(value.authDeniedReason, into: &buf)
+        FfiConverterBool.write(value.isProtocolIncompatible, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRelayStatus_lift(_ buf: RustBuffer) throws -> RelayStatus {
+    return try FfiConverterTypeRelayStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeRelayStatus_lower(_ value: RelayStatus) -> RustBuffer {
+    return FfiConverterTypeRelayStatus.lower(value)
+}
+
+
+/**
  * Build options for [`ServicesClient`].
  *
  * Supply *exactly one* of `api_secret`, `api_secret_from_env`, or
@@ -9463,6 +9577,31 @@ fileprivate struct FfiConverterSequenceTypePathSnapshot: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeRelayStatus: FfiConverterRustBuffer {
+    typealias SwiftType = [RelayStatus]
+
+    public static func write(_ value: [RelayStatus], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRelayStatus.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [RelayStatus] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [RelayStatus]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRelayStatus.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterDictionaryStringTypeCounterStats: FfiConverterRustBuffer {
     public static func write(_ value: [String: CounterStats], into buf: inout [UInt8]) {
         let len = Int32(value.count)
@@ -9873,6 +10012,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_endpoint_connect_pending() != 63975) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_iroh_ffi_checksum_method_endpoint_home_relay_status() != 10165) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_iroh_ffi_checksum_method_endpoint_id() != 25431) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9909,7 +10051,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_endpoint_watch_addr() != 47633) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_home_relay() != 64687) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_home_relay() != 195) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointbuilder_alpns() != 40776) {
@@ -10089,7 +10231,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_addrchangecallback_on_change() != 49705) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_homerelaycallback_on_change() != 16326) {
+    if (uniffi_iroh_ffi_checksum_method_homerelaycallback_on_change() != 9438) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_watchhandle_stop() != 41622) {

@@ -99,8 +99,10 @@ export declare class Endpoint {
   acceptNext(): Promise<Incoming | null>
   /** Watch for changes to this endpoint's address. */
   watchAddr(callback: (addr: EndpointAddr) => void): WatchHandle
-  /** Watch for changes to the connected relays. */
-  watchHomeRelay(callback: (relayUrls: Array<string>) => void): WatchHandle
+  /** Returns the connection status of each home relay. */
+  homeRelayStatus(): Array<RelayStatus>
+  /** Watch for changes to the connection status of the home relays. */
+  watchHomeRelay(callback: (statuses: Array<RelayStatus>) => void): WatchHandle
   /** Close the endpoint. */
   close(): Promise<void>
   /** True if the endpoint is closed. */
@@ -484,6 +486,20 @@ export declare const enum RelayProtocolVersion {
    * Its handshake signature covers the dialed relay URL, so a relay can't replay it.
    */
   V3 = 'V3',
+}
+
+/** The connection status of a single home relay, mirroring `iroh::endpoint::RelayStatus`. */
+export interface RelayStatus {
+  /** The relay's URL. */
+  url: string
+  /** Whether the endpoint is connected to the relay. */
+  isConnected: boolean
+  /** The most recent connection error, for display only. */
+  lastError?: string
+  /** The reason the relay denied this endpoint's authentication. */
+  authDeniedReason?: string
+  /** Whether the relay supports none of the protocol versions this endpoint offers. */
+  isProtocolIncompatible: boolean
 }
 
 /** Build options for [`ServicesClient`]. */

@@ -229,6 +229,33 @@ impl From<RelayProtocolVersion> for iroh::RelayProtocolVersion {
     }
 }
 
+/// The connection status of a single home relay, mirroring `iroh::endpoint::RelayStatus`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RelayStatus {
+    /// The relay's URL.
+    pub url: String,
+    /// Whether the endpoint is connected to the relay.
+    pub is_connected: bool,
+    /// The most recent connection error, for display only.
+    pub last_error: Option<String>,
+    /// The reason the relay denied this endpoint's authentication.
+    pub auth_denied_reason: Option<String>,
+    /// Whether the relay supports none of the protocol versions this endpoint offers.
+    pub is_protocol_incompatible: bool,
+}
+
+impl From<&iroh::endpoint::RelayStatus> for RelayStatus {
+    fn from(status: &iroh::endpoint::RelayStatus) -> Self {
+        Self {
+            url: status.url().to_string(),
+            is_connected: status.is_connected(),
+            last_error: status.last_error().map(|e| format!("{e:#}")),
+            auth_denied_reason: status.auth_denied_reason().map(str::to_string),
+            is_protocol_incompatible: status.is_protocol_incompatible(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
