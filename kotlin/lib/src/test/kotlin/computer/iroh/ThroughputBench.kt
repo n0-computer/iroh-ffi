@@ -26,13 +26,19 @@ class ThroughputBench {
     private val lang = System.getenv("BENCH_LANG") ?: "kotlin"
     private val out = System.getenv("IROH_BENCH_OUT")?.let(::File)
 
-    private suspend fun bind(server: Boolean) = Endpoint.bind(
-        EndpointOptions(
-            preset = presetN0(),
-            alpns = if (server) listOf(BENCH_ALPN) else null,
-            relayMode = RelayMode.disabled(),
-        ),
-    )
+    // Hermetic: no address lookup, relays or net probes, and sockets only on
+    // loopback (binding both families replaces iroh's 0.0.0.0 and [::]
+    // defaults). The client gets the server's full address, so nothing is
+    // looked up.
+    private suspend fun bind(server: Boolean): Endpoint {
+        val b = EndpointBuilder()
+        b.applyMinimal()
+        if (server) b.alpns(listOf(BENCH_ALPN))
+        b.relayMode(RelayMode.disabled())
+        b.bindAddr("127.0.0.1:0")
+        b.bindAddr("[::1]:0")
+        return b.bind()
+    }
 
     private suspend fun drain(conn: Connection): Long {
         val recv = conn.acceptUni()
@@ -113,7 +119,11 @@ class ThroughputBench {
             val server = bind(true)
             val client = bind(false)
             val accept = async { server.acceptNext()!!.accept().connect() }
-            val clientConn = client.connect(server.addr(), BENCH_ALPN)
+            val serverAddr = server.addr()
+            check(serverAddr.directAddresses().all { it.startsWith("127.0.0.1:") || it.startsWith("[::1]:") }) {
+                "bench must stay on loopback: ${serverAddr.directAddresses()}"
+            }
+            val clientConn = client.connect(serverAddr, BENCH_ALPN)
             val serverConn = accept.await()
 
             suspend fun transfer(total: Long, chunkSize: Int) {

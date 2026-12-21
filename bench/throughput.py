@@ -8,7 +8,7 @@ import os
 import time
 
 import iroh
-from iroh import Endpoint, EndpointOptions, RelayMode, preset_n0
+from iroh import EndpointBuilder, RelayMode
 
 ALPN = b"iroh-ffi/bench/0"
 MiB = 1024 * 1024
@@ -21,13 +21,18 @@ LANG = os.environ.get("BENCH_LANG", "python")
 
 
 async def bind(server):
-    return await Endpoint.bind(
-        EndpointOptions(
-            preset=preset_n0(),
-            alpns=[ALPN] if server else None,
-            relay_mode=RelayMode.disabled(),
-        )
-    )
+    # Hermetic: no address lookup, relays or net probes, and sockets only on
+    # loopback (binding both families replaces iroh's 0.0.0.0 and [::]
+    # defaults). The client gets the server's full address, so nothing is
+    # looked up.
+    b = EndpointBuilder()
+    b.apply_minimal()
+    if server:
+        b.alpns([ALPN])
+    b.relay_mode(RelayMode.disabled())
+    b.bind_addr("127.0.0.1:0")
+    b.bind_addr("[::1]:0")
+    return await b.bind()
 
 
 async def drain(conn):
@@ -103,7 +108,10 @@ async def main():
         return await (await incoming.accept()).connect()
 
     server_conn_task = asyncio.create_task(accept())
-    client_conn = await client.connect(server.addr(), ALPN)
+    server_addr = server.addr()
+    addrs = server_addr.direct_addresses()
+    assert all(a.startswith(("127.0.0.1:", "[::1]:")) for a in addrs), f"bench must stay on loopback: {addrs}"
+    client_conn = await client.connect(server_addr, ALPN)
     server_conn = await server_conn_task
 
     async def transfer(total, chunk_size):

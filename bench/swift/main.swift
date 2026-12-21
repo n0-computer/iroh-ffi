@@ -15,12 +15,18 @@ let RUNS = envInt("BENCH_RUNS", 3)
 let READ_SIZE: UInt32 = 64 * 1024
 let LANG = ProcessInfo.processInfo.environment["BENCH_LANG"] ?? "swift"
 
+// Hermetic: no address lookup, relays or net probes, and sockets only on
+// loopback (binding both families replaces iroh's 0.0.0.0 and [::]
+// defaults). The client gets the server's full address, so nothing is
+// looked up.
 func bind(_ server: Bool) async throws -> Endpoint {
-    try await Endpoint.bind(options: EndpointOptions(
-        preset: presetN0(),
-        alpns: server ? [ALPN] : nil,
-        relayMode: RelayMode.disabled()
-    ))
+    let b = EndpointBuilder()
+    b.applyMinimal()
+    if server { b.alpns(alpns: [ALPN]) }
+    b.relayMode(mode: RelayMode.disabled())
+    try b.bindAddr(addr: "127.0.0.1:0")
+    try b.bindAddr(addr: "[::1]:0")
+    return try await b.bind()
 }
 
 func drain(_ conn: Connection) async throws -> Int {
@@ -99,7 +105,10 @@ struct Bench {
         let server = try await bind(true)
         let client = try await bind(false)
         let accept = Task { try await server.acceptNext()!.accept().connect() }
-        let clientConn = try await client.connect(addr: server.addr(), alpn: ALPN)
+        let serverAddr = server.addr()
+        precondition(serverAddr.directAddresses().allSatisfy { $0.hasPrefix("127.0.0.1:") || $0.hasPrefix("[::1]:") },
+                     "bench must stay on loopback: \(serverAddr.directAddresses())")
+        let clientConn = try await client.connect(addr: serverAddr, alpn: ALPN)
         let serverConn = try await accept.value
 
         func transfer(_ total: Int, _ chunkSize: Int) async throws {

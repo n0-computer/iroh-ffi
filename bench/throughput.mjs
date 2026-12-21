@@ -16,10 +16,16 @@ const READ_SIZE = 64 * 1024
 const LANG = process.env.BENCH_LANG ?? `js-${typeof Bun !== 'undefined' ? 'bun' : 'node'}`
 
 async function bind(server) {
+  // Hermetic: no address lookup, relays or net probes, and sockets only on
+  // loopback (binding both families replaces iroh's 0.0.0.0 and [::]
+  // defaults). The client gets the server's full address, so nothing is
+  // looked up.
   const b = Endpoint.builder()
-  b.applyN0()
+  b.applyMinimal()
   if (server) b.alpns([ALPN])
   b.relayMode(RelayMode.disabled())
+  b.bindAddr('127.0.0.1:0')
+  b.bindAddr('[::1]:0')
   return await b.bind()
 }
 
@@ -84,7 +90,11 @@ function report(scenario, runs, bytes, ops) {
 const server = await bind(true)
 const client = await bind(false)
 const serverConnP = (async () => (await (await server.acceptNext()).accept()).connect())()
-const clientConn = await client.connect(server.addr(), ALPN)
+const serverAddr = server.addr()
+const isLoopback = (a) => a.startsWith('127.0.0.1:') || a.startsWith('[::1]:')
+if (!serverAddr.directAddresses().every(isLoopback))
+  throw new Error(`bench must stay on loopback: ${serverAddr.directAddresses()}`)
+const clientConn = await client.connect(serverAddr, ALPN)
 const serverConn = await serverConnP
 
 async function transfer(total, chunkSize) {

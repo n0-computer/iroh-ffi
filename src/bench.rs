@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Connection, Endpoint, EndpointOptions, RelayMode};
+use crate::{Connection, Endpoint, EndpointBuilder, RelayMode};
 
 const ALPN: &[u8] = b"iroh-ffi/bench/0";
 const MIB: usize = 1024 * 1024;
@@ -23,15 +23,24 @@ fn env(k: &str, d: usize) -> usize {
 }
 
 async fn bind(server: bool) -> Arc<Endpoint> {
-    Endpoint::bind(EndpointOptions {
-        preset: Some(crate::preset_n0()),
-        alpns: server.then(|| vec![ALPN.to_vec()]),
-        relay_mode: Some(Arc::new(RelayMode::disabled())),
-        ..Default::default()
-    })
-    .await
-    .unwrap()
-    .into()
+    // Hermetic: no address lookup, relays or net probes, and sockets only on
+    // loopback (binding both families replaces iroh's 0.0.0.0 and [::]
+    // defaults). The client gets the server's full address, so nothing is
+    // looked up.
+    let b = EndpointBuilder::new();
+    b.apply_minimal();
+    if server {
+        b.alpns(vec![ALPN.to_vec()]);
+    }
+    b.relay_mode(&RelayMode::disabled());
+    b.bind_addr("127.0.0.1:0".into()).unwrap();
+    b.bind_addr("[::1]:0".into()).unwrap();
+    b.bind().await.unwrap().into()
+}
+
+fn is_loopback(addr: &str) -> bool {
+    addr.parse::<std::net::SocketAddr>()
+        .is_ok_and(|a| a.ip().is_loopback())
 }
 
 async fn drain(conn: &Connection) -> usize {
@@ -146,7 +155,16 @@ async fn throughput() {
             incoming.accept().await.unwrap().connect().await.unwrap()
         })
     };
-    let client_conn = Arc::new(client.connect(&server.addr(), ALPN).await.unwrap());
+    let server_addr = server.addr();
+    assert!(
+        server_addr
+            .direct_addresses()
+            .iter()
+            .all(|a| is_loopback(a)),
+        "bench must stay on loopback: {:?}",
+        server_addr.direct_addresses()
+    );
+    let client_conn = Arc::new(client.connect(&server_addr, ALPN).await.unwrap());
     let server_conn = Arc::new(accept.await.unwrap());
 
     let transfer = |total: usize, chunk: usize| {

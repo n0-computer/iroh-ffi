@@ -13,8 +13,13 @@ compared with each other and across versions of uniffi, napi, or iroh.
 
 ## Scenarios
 
-Both endpoints run in one process, on loopback, with relays disabled. One
-connection is reused for everything. A 16 MiB transfer runs first to warm up.
+Both endpoints run in one process and never touch the network outside the
+machine. They use the minimal preset (no address lookup, relays or network
+probes), and bind sockets only on `127.0.0.1` and `[::1]`, which replaces
+iroh's `0.0.0.0`/`[::]` defaults. The client dials the server's full
+`EndpointAddr`, so nothing is looked up. Each bench fails if the server
+advertises any address outside loopback. One connection is reused for
+everything. A 16 MiB transfer runs first to warm up.
 Each scenario runs `BENCH_RUNS` times, and the median is reported.
 
 - `bulk-64k`: upload `BENCH_BULK_MB` (default 128) MiB on one uni stream with
