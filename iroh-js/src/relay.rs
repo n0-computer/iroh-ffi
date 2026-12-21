@@ -115,6 +115,14 @@ impl RelayMap {
         self.0.is_empty()
     }
 
+    /// Sets `auth_token` on every relay in the map, and returns the map.
+    ///
+    /// Relays inserted afterwards don't get the token.
+    #[napi]
+    pub fn with_auth_token(&self, auth_token: String) -> Self {
+        Self(self.0.clone().with_auth_token(auth_token))
+    }
+
     /// Clean string representation.
     #[napi]
     pub fn to_string(&self) -> String {

@@ -26,6 +26,11 @@ suite('relay map', () => {
     assert.ok(map.remove('https://relay.example.org/'))
     assert.ok(map.isEmpty())
   })
+
+  test('withAuthToken', () => {
+    const map = RelayMap.fromUrls(['https://r1.example.org/']).withAuthToken('shared-secret')
+    assert.equal(map.get('https://r1.example.org/').authToken, 'shared-secret')
+  })
 })
 
 suite('relay mode', () => {

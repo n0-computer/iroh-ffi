@@ -134,6 +134,13 @@ impl RelayMap {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+
+    /// Sets `auth_token` on every relay in the map, and returns the map.
+    ///
+    /// Relays inserted afterwards don't get the token.
+    pub fn with_auth_token(&self, auth_token: String) -> Arc<Self> {
+        Arc::new(Self(self.0.clone().with_auth_token(auth_token)))
+    }
 }
 
 /// Configuration for which relay servers an endpoint uses.
@@ -259,6 +266,17 @@ impl From<&iroh::endpoint::RelayStatus> for RelayStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_relay_map_with_auth_token_sets_token_on_every_relay() {
+        let urls = ["https://r1.example.org/", "https://r2.example.org/"];
+        let map = RelayMap::from_urls(urls.map(String::from).to_vec()).unwrap();
+        let map = map.with_auth_token("shared-secret".to_string());
+        for url in urls {
+            let config = map.get(url.to_string()).unwrap().unwrap();
+            assert_eq!(config.auth_token.as_deref(), Some("shared-secret"));
+        }
+    }
 
     #[test]
     fn test_relay_map_crud() {
