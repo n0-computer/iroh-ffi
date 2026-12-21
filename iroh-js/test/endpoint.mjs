@@ -2,7 +2,7 @@ import { test, suite } from 'node:test'
 import assert from 'node:assert'
 
 import pkg from '../index.js'
-const { Endpoint, EndpointTicket, RelayMode, RelayProtocolVersion, presetMinimal } = pkg
+const { Endpoint, EndpointTicket, KeyExchange, RelayMode, RelayProtocolVersion, presetMinimal } = pkg
 
 const ALPN = Buffer.from('iroh-ffi/test/0', 'utf8')
 
@@ -184,6 +184,14 @@ suite('endpoint', () => {
     const b = Endpoint.builder()
     presetMinimal(b)
     b.minRelayProtocolVersion(RelayProtocolVersion.V3)
+    const ep = await b.bind()
+    await ep.close()
+  })
+
+  test('endpoint binds with post-quantum key exchange required', async () => {
+    const b = Endpoint.builder()
+    b.keyExchange(KeyExchange.RequirePostQuantum)
+    presetMinimal(b)
     const ep = await b.bind()
     await ep.close()
   })

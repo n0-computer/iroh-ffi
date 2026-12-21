@@ -170,6 +170,8 @@ export declare class EndpointBuilder {
   minRelayProtocolVersion(version: RelayProtocolVersion): void
   /** Set the address the endpoint binds to (`host:port`). */
   bindAddr(addr: string): void
+  /** Set the TLS key exchange. Applied at bind, after any preset. */
+  keyExchange(keyExchange: KeyExchange): void
   /** Bind the endpoint. */
   bind(): Promise<Endpoint>
 }
@@ -366,6 +368,8 @@ export interface EndpointOptions {
   alpns?: Array<Uint8Array>
   /** Minimum relay protocol version. Defaults to `V1`. */
   minRelayProtocolVersion?: RelayProtocolVersion
+  /** TLS key exchange. Defaults to `PreferPostQuantum`. */
+  keyExchange?: KeyExchange
 }
 
 /** Where an incoming connection came from. */
@@ -386,6 +390,14 @@ export interface IncomingLocalAddr {
   kind: string
   addr?: string
   description?: string
+}
+
+/** The TLS key exchange of an endpoint. */
+export declare const enum KeyExchange {
+  /** Offers the post-quantum hybrid X25519MLKEM768 first and falls back to X25519. */
+  PreferPostQuantum = 'PreferPostQuantum',
+  /** Allows only X25519MLKEM768, on every TLS connection: to peers, relays and HTTPS services. */
+  RequirePostQuantum = 'RequirePostQuantum',
 }
 
 /** The logging level. See the rust (log crate)[https://docs.rs/log] for more information. */

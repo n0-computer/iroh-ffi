@@ -312,6 +312,21 @@ final class EndpointTests: XCTestCase {
         try await ep.close()
     }
 
+    func testEndpointRequirePostQuantum() async throws {
+        let ep = try await Endpoint.bind(
+            options: EndpointOptions(preset: presetMinimal(), keyExchange: .requirePostQuantum)
+        )
+        try await ep.close()
+    }
+
+    func testEndpointBuilderRequirePostQuantum() async throws {
+        let builder = EndpointBuilder()
+        builder.keyExchange(keyExchange: .requirePostQuantum)
+        builder.applyMinimal()
+        let ep = try await builder.bind()
+        try await ep.close()
+    }
+
     func testConnectionWatchApisNoPanic() async throws {
         final class PathCb: PathChangeCallback {
             func onChange(paths: [PathSnapshot]) async throws {}

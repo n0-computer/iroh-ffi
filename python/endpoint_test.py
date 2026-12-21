@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 import iroh
-from iroh import Endpoint, EndpointBuilder, EndpointOptions, EndpointTicket, RelayMode, RelayProtocolVersion, preset_minimal, preset_n0
+from iroh import Endpoint, EndpointBuilder, EndpointOptions, EndpointTicket, KeyExchange, RelayMode, RelayProtocolVersion, preset_minimal, preset_n0
 
 ALPN = b"iroh-ffi/test/0"
 
@@ -271,6 +271,13 @@ async def test_endpoint_min_relay_protocol_version():
     await ep.close()
 
 
+async def test_endpoint_require_post_quantum():
+    ep = await Endpoint.bind(
+        EndpointOptions(preset=preset_minimal(), key_exchange=KeyExchange.REQUIRE_POST_QUANTUM)
+    )
+    await ep.close()
+
+
 async def test_endpoint_builder_min_relay_protocol_version():
     builder = EndpointBuilder()
     builder.apply_minimal()
@@ -282,4 +289,12 @@ async def test_endpoint_builder_min_relay_protocol_version():
 async def test_endpoint_home_relay_status_without_relays():
     ep = await Endpoint.bind(EndpointOptions(preset=preset_minimal()))
     assert ep.home_relay_status() == []
+    await ep.close()
+
+
+async def test_endpoint_builder_require_post_quantum():
+    builder = EndpointBuilder()
+    builder.key_exchange(KeyExchange.REQUIRE_POST_QUANTUM)
+    builder.apply_minimal()
+    ep = await builder.bind()
     await ep.close()

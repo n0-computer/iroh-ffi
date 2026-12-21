@@ -199,6 +199,21 @@ class EndpointTest {
         ep.shutdown()
     }
 
+    @Test fun endpointRequirePostQuantum() = runBlocking {
+        val ep = Endpoint.bind(
+            EndpointOptions(preset = presetMinimal(), keyExchange = KeyExchange.REQUIRE_POST_QUANTUM),
+        )
+        ep.shutdown()
+    }
+
+    @Test fun endpointBuilderRequirePostQuantum() = runBlocking {
+        val builder = EndpointBuilder()
+        builder.keyExchange(KeyExchange.REQUIRE_POST_QUANTUM)
+        builder.applyMinimal()
+        val ep = builder.bind()
+        ep.shutdown()
+    }
+
     @Test fun connectionWatchApisNoPanic() = runBlocking {
         val server = Endpoint.bind(
             EndpointOptions(
