@@ -11,12 +11,21 @@ This repo defines Python, Swift, Kotlin and Node.js bindings for [iroh](https://
 
 - [Python: PyPI](https://pypi.org/project/iroh/) — `iroh`
 - [Swift: SwiftPM](https://swiftpackageindex.com/n0-computer/iroh-ffi)
-- [Swift: Cocoapods](https://cocoapods.org/pods/IrohLib) — `IrohLib`
+- [Swift: Cocoapods](https://cocoapods.org/pods/IrohLib) — `IrohLib` (not published since 0.35; use SwiftPM)
 - [Kotlin / JVM: Maven Central](https://central.sonatype.com/artifact/computer.iroh/iroh) — `computer.iroh:iroh`
 - [JavaScript: npm](https://www.npmjs.com/package/@number0/iroh) — `@number0/iroh`
 - [Go](https://git.coopcloud.tech/decentral1se/iroh-go) (*Community maintained*)
 - [Dart](https://pub.dev/packages/iroh_quic) (*Community maintained*)
 - [Flutter](https://pub.dev/packages/iroh_flutter) (*Community maintained*)
+
+### Versioning
+
+Every package above that we publish ships from one git tag with one version
+number. `@number0/iroh` 2.0.0, `iroh` 2.0.0 on PyPI, `computer.iroh:iroh`
+2.0.0 and the Swift package at tag `v2.0.0` are the same release: the same
+Rust core and the same API. Bindings are never released on their own.
+
+Upgrading from 1.x? See [MIGRATING.md](MIGRATING.md).
 
 ## Documentation
 
