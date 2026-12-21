@@ -39,6 +39,74 @@ fileprivate extension ForeignBytes {
     init(bufferPointer: UnsafeBufferPointer<UInt8>) {
         self.init(len: Int32(bufferPointer.count), data: bufferPointer.baseAddress)
     }
+
+    init(rawBufferPointer: UnsafeRawBufferPointer) {
+        self.init(
+            len: Int32(rawBufferPointer.count),
+            data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
+}
+
+// Converter for `&[u8]` / `[ByRef] bytes` arguments.
+//
+// Conforms to `FfiConverter` so the compiler enforces the full converter
+// method set. Only the scope-bound `lower(_:_body:)` overload is sound —
+// zero-copy byte buffers only flow foreign -> Rust, and only in argument
+// position. The four protocol-witness methods (`lift`, `lower`, `read`,
+// `write`) `fatalError` at runtime if anyone reaches them.
+//
+// The scope-bound `lower` takes a closure because the `ForeignBytes`
+// pointer is only guaranteed valid for the duration of
+// `Data.withUnsafeBytes`. Callers must run the full FFI call inside
+// the closure body.
+fileprivate enum FfiConverterByRefBytes: FfiConverter {
+    typealias SwiftType = Data
+    typealias FfiType = ForeignBytes
+
+    static func lower<R>(_ value: Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeBytes { rawBuf in
+            try body(ForeignBytes(rawBufferPointer: rawBuf))
+        }
+    }
+
+    static func lower(_ value: Data) -> ForeignBytes {
+        fatalError("ByRef bytes cannot use the plain lower: returning ForeignBytes escapes the Data.withUnsafeBytes scope. Use the scope-bound lower(_:_body:) overload instead.")
+    }
+
+    static func lift(_ value: ForeignBytes) throws -> Data {
+        fatalError("ByRef bytes cannot be lifted: zero-copy &[u8] only flows foreign->Rust")
+    }
+
+    static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        fatalError("ByRef bytes cannot be read from a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+
+    static func write(_ value: Data, into buf: inout [UInt8]) {
+        fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
+    }
 }
 
 // For every type used in the interface, we provide helper methods for conveniently
@@ -675,8 +743,7 @@ open func alpn()async throws  -> Data  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_accepting_alpn(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -695,8 +762,7 @@ open func connect()async throws  -> Connection  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_accepting_connect(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -748,7 +814,7 @@ public func FfiConverterTypeAccepting_lift(_ handle: UInt64) throws -> Accepting
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeAccepting_lower(_ value: Accepting) -> UInt64 {
+@Sendable public func FfiConverterTypeAccepting_lower(_ value: Accepting) -> UInt64 {
     return FfiConverterTypeAccepting.lower(value)
 }
 
@@ -826,8 +892,7 @@ open func onChange(addr: EndpointAddr)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_addrchangecallback_on_change(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeEndpointAddr_lower(addr)
+                        self.uniffiCloneHandle(),FfiConverterTypeEndpointAddr_lower(addr)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -873,7 +938,8 @@ fileprivate struct UniffiCallbackInterfaceAddrChangeCallback {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
                 guard let uniffiObj = try? FfiConverterTypeAddrChangeCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -883,7 +949,7 @@ fileprivate struct UniffiCallbackInterfaceAddrChangeCallback {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: ()) in
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -891,7 +957,7 @@ fileprivate struct UniffiCallbackInterfaceAddrChangeCallback {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -977,7 +1043,7 @@ public func FfiConverterTypeAddrChangeCallback_lift(_ handle: UInt64) throws -> 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeAddrChangeCallback_lower(_ value: AddrChangeCallback) -> UInt64 {
+@Sendable public func FfiConverterTypeAddrChangeCallback_lower(_ value: AddrChangeCallback) -> UInt64 {
     return FfiConverterTypeAddrChangeCallback.lower(value)
 }
 
@@ -1054,16 +1120,18 @@ open class BiStream: BiStreamProtocol, @unchecked Sendable {
     
 open func recv() -> RecvStream  {
     return try!  FfiConverterTypeRecvStream_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_bistream_recv(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
     
 open func send() -> SendStream  {
     return try!  FfiConverterTypeSendStream_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_bistream_send(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1109,7 +1177,7 @@ public func FfiConverterTypeBiStream_lift(_ handle: UInt64) throws -> BiStream {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeBiStream_lower(_ value: BiStream) -> UInt64 {
+@Sendable public func FfiConverterTypeBiStream_lower(_ value: BiStream) -> UInt64 {
     return FfiConverterTypeBiStream.lower(value)
 }
 
@@ -1205,8 +1273,7 @@ open func alpn()async throws  -> Data  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connecting_alpn(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -1225,8 +1292,7 @@ open func connect()async throws  -> Connection  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connecting_connect(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -1245,8 +1311,7 @@ open func remoteId()async throws  -> EndpointId  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connecting_remote_id(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -1298,7 +1363,7 @@ public func FfiConverterTypeConnecting_lift(_ handle: UInt64) throws -> Connecti
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeConnecting_lower(_ value: Connecting) -> UInt64 {
+@Sendable public func FfiConverterTypeConnecting_lower(_ value: Connecting) -> UInt64 {
     return FfiConverterTypeConnecting.lower(value)
 }
 
@@ -1503,8 +1568,7 @@ open func acceptBi()async throws  -> BiStream  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connection_accept_bi(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -1523,8 +1587,7 @@ open func acceptUni()async throws  -> RecvStream  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connection_accept_uni(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -1540,8 +1603,9 @@ open func acceptUni()async throws  -> RecvStream  {
      */
 open func alpn() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_alpn(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1552,10 +1616,11 @@ open func alpn() -> Data  {
      * Signed for Kotlin/Swift ergonomics; negative values are rejected.
      */
 open func close(errorCode: Int64, reason: Data)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_close(
             self.uniffiCloneHandle(),
         FfiConverterInt64.lower(errorCode),
-        FfiConverterData.lower(reason),$0
+        FfiConverterData.lower(reason),uniffiCallStatus
     )
 }
 }
@@ -1565,8 +1630,9 @@ open func close(errorCode: Int64, reason: Data)throws   {try rustCallWithError(F
      */
 open func closeReason() -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_close_reason(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1579,8 +1645,7 @@ open func closed()async  -> String  {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connection_closed(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -1597,8 +1662,9 @@ open func closed()async  -> String  {
      */
 open func datagramSendBufferSpace() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_datagram_send_buffer_space(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1608,8 +1674,9 @@ open func datagramSendBufferSpace() -> UInt64  {
      */
 open func maxDatagramSize() -> UInt64?  {
     return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_max_datagram_size(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1622,8 +1689,7 @@ open func openBi()async throws  -> BiStream  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connection_open_bi(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -1642,8 +1708,7 @@ open func openUni()async throws  -> SendStream  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connection_open_uni(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -1659,8 +1724,9 @@ open func openUni()async throws  -> SendStream  {
      */
 open func paths() -> [PathSnapshot]  {
     return try!  FfiConverterSequenceTypePathSnapshot.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_paths(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1673,8 +1739,7 @@ open func readDatagram()async throws  -> Data  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connection_read_datagram(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -1690,8 +1755,9 @@ open func readDatagram()async throws  -> Data  {
      */
 open func remoteId() -> EndpointId  {
     return try!  FfiConverterTypeEndpointId_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_remote_id(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1702,8 +1768,9 @@ open func remoteId() -> EndpointId  {
      */
 open func rtt() -> UInt64?  {
     return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_rtt(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1712,9 +1779,10 @@ open func rtt() -> UInt64?  {
      * Send a datagram on this connection.
      */
 open func sendDatagram(data: Data)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_send_datagram(
             self.uniffiCloneHandle(),
-        FfiConverterData.lower(data),$0
+        FfiConverterData.lower(data),uniffiCallStatus
     )
 }
 }
@@ -1728,8 +1796,7 @@ open func sendDatagramWait(data: Data)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_connection_send_datagram_wait(
-                    self.uniffiCloneHandle(),
-                    FfiConverterData.lower(data)
+                        self.uniffiCloneHandle(),FfiConverterData.lower(data)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -1744,9 +1811,10 @@ open func sendDatagramWait(data: Data)async throws   {
      * Set the maximum number of concurrent incoming bidirectional streams.
      */
 open func setMaxConcurrentBiStreams(count: UInt64)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_set_max_concurrent_bi_streams(
             self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(count),$0
+        FfiConverterUInt64.lower(count),uniffiCallStatus
     )
 }
 }
@@ -1755,9 +1823,10 @@ open func setMaxConcurrentBiStreams(count: UInt64)throws   {try rustCallWithErro
      * Set the maximum number of concurrent incoming unidirectional streams.
      */
 open func setMaxConcurrentUniStreams(count: UInt64)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_set_max_concurrent_uni_streams(
             self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(count),$0
+        FfiConverterUInt64.lower(count),uniffiCallStatus
     )
 }
 }
@@ -1766,9 +1835,10 @@ open func setMaxConcurrentUniStreams(count: UInt64)throws   {try rustCallWithErr
      * Set the receive window for this connection.
      */
 open func setReceiveWindow(count: UInt64)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_set_receive_window(
             self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(count),$0
+        FfiConverterUInt64.lower(count),uniffiCallStatus
     )
 }
 }
@@ -1778,8 +1848,9 @@ open func setReceiveWindow(count: UInt64)throws   {try rustCallWithError(FfiConv
      */
 open func side() -> Side  {
     return try!  FfiConverterTypeSide_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_side(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1789,8 +1860,9 @@ open func side() -> Side  {
      */
 open func stableId() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_stable_id(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1800,8 +1872,9 @@ open func stableId() -> UInt64  {
      */
 open func stats() -> ConnectionStats  {
     return try!  FfiConverterTypeConnectionStats_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_stats(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -1812,9 +1885,10 @@ open func stats() -> ConnectionStats  {
      */
 open func watchPathEvents(callback: PathEventCallback) -> WatchHandle  {
     return try!  FfiConverterTypeWatchHandle_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_watch_path_events(
             self.uniffiCloneHandle(),
-        FfiConverterTypePathEventCallback_lower(callback),$0
+        FfiConverterTypePathEventCallback_lower(callback),uniffiCallStatus
     )
 })
 }
@@ -1825,9 +1899,10 @@ open func watchPathEvents(callback: PathEventCallback) -> WatchHandle  {
      */
 open func watchPaths(callback: PathChangeCallback) -> WatchHandle  {
     return try!  FfiConverterTypeWatchHandle_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_watch_paths(
             self.uniffiCloneHandle(),
-        FfiConverterTypePathChangeCallback_lower(callback),$0
+        FfiConverterTypePathChangeCallback_lower(callback),uniffiCallStatus
     )
 })
 }
@@ -1873,7 +1948,7 @@ public func FfiConverterTypeConnection_lift(_ handle: UInt64) throws -> Connecti
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeConnection_lower(_ value: Connection) -> UInt64 {
+@Sendable public func FfiConverterTypeConnection_lower(_ value: Connection) -> UInt64 {
     return FfiConverterTypeConnection.lower(value)
 }
 
@@ -2099,8 +2174,7 @@ open func acceptNext()async  -> Incoming?  {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_accept_next(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -2121,8 +2195,7 @@ open func addExternalAddr(addr: String)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_add_external_addr(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(addr)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(addr)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -2138,8 +2211,9 @@ open func addExternalAddr(addr: String)async throws   {
      */
 open func addr() -> EndpointAddr  {
     return try!  FfiConverterTypeEndpointAddr_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_addr(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2149,8 +2223,9 @@ open func addr() -> EndpointAddr  {
      */
 open func boundSockets() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_bound_sockets(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2163,8 +2238,7 @@ open func close()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_close(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -2183,8 +2257,7 @@ open func connect(addr: EndpointAddr, alpn: Data)async throws  -> Connection  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_connect(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeEndpointAddr_lower(addr),FfiConverterData.lower(alpn)
+                        self.uniffiCloneHandle(),FfiConverterTypeEndpointAddr_lower(addr),FfiConverterData.lower(alpn)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -2208,8 +2281,7 @@ open func connectPending(addr: EndpointAddr, alpn: Data)async throws  -> Connect
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_connect_pending(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeEndpointAddr_lower(addr),FfiConverterData.lower(alpn)
+                        self.uniffiCloneHandle(),FfiConverterTypeEndpointAddr_lower(addr),FfiConverterData.lower(alpn)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -2225,8 +2297,9 @@ open func connectPending(addr: EndpointAddr, alpn: Data)async throws  -> Connect
      */
 open func id() -> EndpointId  {
     return try!  FfiConverterTypeEndpointId_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_id(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2239,8 +2312,7 @@ open func insertRelay(config: RelayConfig)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_insert_relay(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeRelayConfig_lower(config)
+                        self.uniffiCloneHandle(),FfiConverterTypeRelayConfig_lower(config)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -2256,8 +2328,9 @@ open func insertRelay(config: RelayConfig)async throws   {
      */
 open func isClosed() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_is_closed(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2270,8 +2343,7 @@ open func online()async   {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_online(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -2291,8 +2363,7 @@ open func remoteAddr(id: EndpointId)async  -> EndpointAddr?  {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_remote_addr(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeEndpointId_lower(id)
+                        self.uniffiCloneHandle(),FfiConverterTypeEndpointId_lower(id)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -2313,8 +2384,7 @@ open func removeExternalAddr(addr: String)async throws  -> Bool  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_remove_external_addr(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(addr)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(addr)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_i8,
@@ -2334,8 +2404,7 @@ open func removeRelay(url: String)async throws  -> Bool  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpoint_remove_relay(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(url)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(url)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_i8,
@@ -2351,8 +2420,9 @@ open func removeRelay(url: String)async throws  -> Bool  {
      */
 open func secretKey() -> SecretKey  {
     return try!  FfiConverterTypeSecretKey_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_secret_key(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2361,9 +2431,10 @@ open func secretKey() -> SecretKey  {
      * Replace the set of ALPNs advertised by this endpoint.
      */
 open func setAlpns(alpns: [Data])  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_set_alpns(
             self.uniffiCloneHandle(),
-        FfiConverterSequenceData.lower(alpns),$0
+        FfiConverterSequenceData.lower(alpns),uniffiCallStatus
     )
 }
 }
@@ -2375,8 +2446,9 @@ open func setAlpns(alpns: [Data])  {try! rustCall() {
      */
 open func stats() -> [String: CounterStats]  {
     return try!  FfiConverterDictionaryStringTypeCounterStats.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_stats(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2389,9 +2461,10 @@ open func stats() -> [String: CounterStats]  {
      */
 open func watchAddr(callback: AddrChangeCallback) -> WatchHandle  {
     return try!  FfiConverterTypeWatchHandle_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_watch_addr(
             self.uniffiCloneHandle(),
-        FfiConverterTypeAddrChangeCallback_lower(callback),$0
+        FfiConverterTypeAddrChangeCallback_lower(callback),uniffiCallStatus
     )
 })
 }
@@ -2402,9 +2475,10 @@ open func watchAddr(callback: AddrChangeCallback) -> WatchHandle  {
      */
 open func watchHomeRelay(callback: HomeRelayCallback) -> WatchHandle  {
     return try!  FfiConverterTypeWatchHandle_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_watch_home_relay(
             self.uniffiCloneHandle(),
-        FfiConverterTypeHomeRelayCallback_lower(callback),$0
+        FfiConverterTypeHomeRelayCallback_lower(callback),uniffiCallStatus
     )
 })
 }
@@ -2415,9 +2489,10 @@ open func watchHomeRelay(callback: HomeRelayCallback) -> WatchHandle  {
      */
 open func watchNetworkChange(callback: NetworkChangeCallback) -> WatchHandle  {
     return try!  FfiConverterTypeWatchHandle_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpoint_watch_network_change(
             self.uniffiCloneHandle(),
-        FfiConverterTypeNetworkChangeCallback_lower(callback),$0
+        FfiConverterTypeNetworkChangeCallback_lower(callback),uniffiCallStatus
     )
 })
 }
@@ -2463,7 +2538,7 @@ public func FfiConverterTypeEndpoint_lift(_ handle: UInt64) throws -> Endpoint {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeEndpoint_lower(_ value: Endpoint) -> UInt64 {
+@Sendable public func FfiConverterTypeEndpoint_lower(_ value: Endpoint) -> UInt64 {
     return FfiConverterTypeEndpoint.lower(value)
 }
 
@@ -2547,10 +2622,11 @@ open class EndpointAddr: EndpointAddrProtocol, @unchecked Sendable, Equatable, H
 public convenience init(id: EndpointId, relayUrl: String?, addresses: [String]) {
     let handle =
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_endpointaddr_new(
         FfiConverterTypeEndpointId_lower(id),
         FfiConverterOptionString.lower(relayUrl),
-        FfiConverterSequenceString.lower(addresses),$0
+        FfiConverterSequenceString.lower(addresses),uniffiCallStatus
     )
 }
     self.init(unsafeFromHandle: handle)
@@ -2573,8 +2649,9 @@ public convenience init(id: EndpointId, relayUrl: String?, addresses: [String]) 
      */
 open func directAddresses() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointaddr_direct_addresses(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2584,8 +2661,9 @@ open func directAddresses() -> [String]  {
      */
 open func id() -> EndpointId  {
     return try!  FfiConverterTypeEndpointId_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointaddr_id(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2595,8 +2673,9 @@ open func id() -> EndpointId  {
      */
 open func relayUrl() -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointaddr_relay_url(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -2607,8 +2686,9 @@ open func relayUrl() -> String?  {
 public var description: String {
     return try!  FfiConverterString.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointaddr_uniffi_trait_display(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -2617,9 +2697,10 @@ public var description: String {
 public static func == (self: EndpointAddr, other: EndpointAddr) -> Bool {
     return try!  FfiConverterBool.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointaddr_uniffi_trait_eq_eq(
             self.uniffiCloneHandle(),
-        FfiConverterTypeEndpointAddr_lower(other),$0
+        FfiConverterTypeEndpointAddr_lower(other),uniffiCallStatus
     )
 }
     )
@@ -2628,8 +2709,9 @@ public static func == (self: EndpointAddr, other: EndpointAddr) -> Bool {
 public func hash(into hasher: inout Hasher) {
     let val = try!  FfiConverterUInt64.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointaddr_uniffi_trait_hash(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -2674,7 +2756,7 @@ public func FfiConverterTypeEndpointAddr_lift(_ handle: UInt64) throws -> Endpoi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeEndpointAddr_lower(_ value: EndpointAddr) -> UInt64 {
+@Sendable public func FfiConverterTypeEndpointAddr_lower(_ value: EndpointAddr) -> UInt64 {
     return FfiConverterTypeEndpointAddr.lower(value)
 }
 
@@ -2799,7 +2881,8 @@ open class EndpointBuilder: EndpointBuilderProtocol, @unchecked Sendable {
 public convenience init() {
     let handle =
         try! rustCall() {
-    uniffi_iroh_ffi_fn_constructor_endpointbuilder_new($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_constructor_endpointbuilder_new(uniffiCallStatus
     )
 }
     self.init(unsafeFromHandle: handle)
@@ -2821,9 +2904,10 @@ public convenience init() {
      * Set the advertised ALPNs.
      */
 open func alpns(alpns: [Data])  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointbuilder_alpns(
             self.uniffiCloneHandle(),
-        FfiConverterSequenceData.lower(alpns),$0
+        FfiConverterSequenceData.lower(alpns),uniffiCallStatus
     )
 }
 }
@@ -2832,8 +2916,9 @@ open func alpns(alpns: [Data])  {try! rustCall() {
      * Replay the minimal preset (crypto provider only, no external deps).
      */
 open func applyMinimal()  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointbuilder_apply_minimal(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
@@ -2842,8 +2927,9 @@ open func applyMinimal()  {try! rustCall() {
      * Replay the n0 production preset (relays + discovery + crypto provider).
      */
 open func applyN0()  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointbuilder_apply_n0(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
@@ -2852,8 +2938,9 @@ open func applyN0()  {try! rustCall() {
      * Replay the n0 preset with relays disabled.
      */
 open func applyN0DisableRelay()  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointbuilder_apply_n0_disable_relay(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
 }
@@ -2871,8 +2958,7 @@ open func bind()async throws  -> Endpoint  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_endpointbuilder_bind(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -2887,9 +2973,10 @@ open func bind()async throws  -> Endpoint  {
      * Set the address the endpoint binds to (`host:port`).
      */
 open func bindAddr(addr: String)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointbuilder_bind_addr(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(addr),$0
+        FfiConverterString.lower(addr),uniffiCallStatus
     )
 }
 }
@@ -2898,9 +2985,10 @@ open func bindAddr(addr: String)throws   {try rustCallWithError(FfiConverterType
      * Set the relay mode.
      */
 open func relayMode(mode: RelayMode)  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointbuilder_relay_mode(
             self.uniffiCloneHandle(),
-        FfiConverterTypeRelayMode_lower(mode),$0
+        FfiConverterTypeRelayMode_lower(mode),uniffiCallStatus
     )
 }
 }
@@ -2912,9 +3000,10 @@ open func relayMode(mode: RelayMode)  {try! rustCall() {
      * scoped to it — see `preset_iroh_services`.
      */
 open func secretKey(bytes: Data)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointbuilder_secret_key(
             self.uniffiCloneHandle(),
-        FfiConverterData.lower(bytes),$0
+        FfiConverterData.lower(bytes),uniffiCallStatus
     )
 }
 }
@@ -2960,7 +3049,7 @@ public func FfiConverterTypeEndpointBuilder_lift(_ handle: UInt64) throws -> End
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeEndpointBuilder_lower(_ value: EndpointBuilder) -> UInt64 {
+@Sendable public func FfiConverterTypeEndpointBuilder_lower(_ value: EndpointBuilder) -> UInt64 {
     return FfiConverterTypeEndpointBuilder.lower(value)
 }
 
@@ -3055,8 +3144,9 @@ open class EndpointId: EndpointIdProtocol, @unchecked Sendable, Equatable, Hasha
      */
 public static func fromBytes(bytes: Data)throws  -> EndpointId  {
     return try  FfiConverterTypeEndpointId_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_endpointid_from_bytes(
-        FfiConverterData.lower(bytes),$0
+        FfiConverterData.lower(bytes),uniffiCallStatus
     )
 })
 }
@@ -3066,8 +3156,9 @@ public static func fromBytes(bytes: Data)throws  -> EndpointId  {
      */
 public static func fromString(s: String)throws  -> EndpointId  {
     return try  FfiConverterTypeEndpointId_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_endpointid_from_string(
-        FfiConverterString.lower(s),$0
+        FfiConverterString.lower(s),uniffiCallStatus
     )
 })
 }
@@ -3079,8 +3170,9 @@ public static func fromString(s: String)throws  -> EndpointId  {
      */
 open func fmtShort() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointid_fmt_short(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -3090,8 +3182,9 @@ open func fmtShort() -> String  {
      */
 open func toBytes() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointid_to_bytes(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -3100,10 +3193,11 @@ open func toBytes() -> Data  {
      * Verify a signature on `message` against this endpoint's key.
      */
 open func verify(message: Data, signature: Signature)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointid_verify(
             self.uniffiCloneHandle(),
         FfiConverterData.lower(message),
-        FfiConverterTypeSignature_lower(signature),$0
+        FfiConverterTypeSignature_lower(signature),uniffiCallStatus
     )
 }
 }
@@ -3114,8 +3208,9 @@ open func verify(message: Data, signature: Signature)throws   {try rustCallWithE
 public var description: String {
     return try!  FfiConverterString.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointid_uniffi_trait_display(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -3124,9 +3219,10 @@ public var description: String {
 public static func == (self: EndpointId, other: EndpointId) -> Bool {
     return try!  FfiConverterBool.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointid_uniffi_trait_eq_eq(
             self.uniffiCloneHandle(),
-        FfiConverterTypeEndpointId_lower(other),$0
+        FfiConverterTypeEndpointId_lower(other),uniffiCallStatus
     )
 }
     )
@@ -3135,8 +3231,9 @@ public static func == (self: EndpointId, other: EndpointId) -> Bool {
 public func hash(into hasher: inout Hasher) {
     let val = try!  FfiConverterUInt64.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointid_uniffi_trait_hash(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -3181,7 +3278,7 @@ public func FfiConverterTypeEndpointId_lift(_ handle: UInt64) throws -> Endpoint
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeEndpointId_lower(_ value: EndpointId) -> UInt64 {
+@Sendable public func FfiConverterTypeEndpointId_lower(_ value: EndpointId) -> UInt64 {
     return FfiConverterTypeEndpointId.lower(value)
 }
 
@@ -3271,8 +3368,9 @@ open class EndpointTicket: EndpointTicketProtocol, @unchecked Sendable, CustomSt
      */
 public static func fromAddr(addr: EndpointAddr)throws  -> EndpointTicket  {
     return try  FfiConverterTypeEndpointTicket_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_endpointticket_from_addr(
-        FfiConverterTypeEndpointAddr_lower(addr),$0
+        FfiConverterTypeEndpointAddr_lower(addr),uniffiCallStatus
     )
 })
 }
@@ -3282,8 +3380,9 @@ public static func fromAddr(addr: EndpointAddr)throws  -> EndpointTicket  {
      */
 public static func fromString(str: String)throws  -> EndpointTicket  {
     return try  FfiConverterTypeEndpointTicket_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_endpointticket_from_string(
-        FfiConverterString.lower(str),$0
+        FfiConverterString.lower(str),uniffiCallStatus
     )
 })
 }
@@ -3295,8 +3394,9 @@ public static func fromString(str: String)throws  -> EndpointTicket  {
      */
 open func endpointAddr() -> EndpointAddr  {
     return try!  FfiConverterTypeEndpointAddr_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointticket_endpoint_addr(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -3307,8 +3407,9 @@ open func endpointAddr() -> EndpointAddr  {
 public var description: String {
     return try!  FfiConverterString.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_endpointticket_uniffi_trait_display(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -3352,7 +3453,7 @@ public func FfiConverterTypeEndpointTicket_lift(_ handle: UInt64) throws -> Endp
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeEndpointTicket_lower(_ value: EndpointTicket) -> UInt64 {
+@Sendable public func FfiConverterTypeEndpointTicket_lower(_ value: EndpointTicket) -> UInt64 {
     return FfiConverterTypeEndpointTicket.lower(value)
 }
 
@@ -3430,8 +3531,7 @@ open func onChange(relayUrls: [String])async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_homerelaycallback_on_change(
-                    self.uniffiCloneHandle(),
-                    FfiConverterSequenceString.lower(relayUrls)
+                        self.uniffiCloneHandle(),FfiConverterSequenceString.lower(relayUrls)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -3477,7 +3577,9 @@ fileprivate struct UniffiCallbackInterfaceHomeRelayCallback {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let relayUrls = relayUrls
+
+            let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
                 guard let uniffiObj = try? FfiConverterTypeHomeRelayCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3487,7 +3589,7 @@ fileprivate struct UniffiCallbackInterfaceHomeRelayCallback {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: ()) in
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -3495,7 +3597,7 @@ fileprivate struct UniffiCallbackInterfaceHomeRelayCallback {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -3581,7 +3683,7 @@ public func FfiConverterTypeHomeRelayCallback_lift(_ handle: UInt64) throws -> H
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeHomeRelayCallback_lower(_ value: HomeRelayCallback) -> UInt64 {
+@Sendable public func FfiConverterTypeHomeRelayCallback_lower(_ value: HomeRelayCallback) -> UInt64 {
     return FfiConverterTypeHomeRelayCallback.lower(value)
 }
 
@@ -3702,8 +3804,7 @@ open func accept()async throws  -> Accepting  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_incoming_accept(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -3722,8 +3823,7 @@ open func ignore()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_incoming_ignore(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -3742,8 +3842,7 @@ open func localAddr()async throws  -> IncomingLocalAddr  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_incoming_local_addr(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -3762,8 +3861,7 @@ open func refuse()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_incoming_refuse(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -3782,8 +3880,7 @@ open func remoteAddr()async throws  -> IncomingAddr  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_incoming_remote_addr(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -3802,8 +3899,7 @@ open func remoteAddrValidated()async throws  -> Bool  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_incoming_remote_addr_validated(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_i8,
@@ -3823,8 +3919,7 @@ open func retry()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_incoming_retry(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -3876,7 +3971,7 @@ public func FfiConverterTypeIncoming_lift(_ handle: UInt64) throws -> Incoming {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeIncoming_lower(_ value: Incoming) -> UInt64 {
+@Sendable public func FfiConverterTypeIncoming_lower(_ value: Incoming) -> UInt64 {
     return FfiConverterTypeIncoming.lower(value)
 }
 
@@ -3973,8 +4068,9 @@ open class IrohError: IrohErrorProtocol, @unchecked Sendable, Swift.Error, Found
      */
 open func debugMessage() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_iroherror_debug_message(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -3985,9 +4081,10 @@ open func debugMessage() -> String  {
      */
 open func isKind(kind: IrohErrorKind) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_iroherror_is_kind(
             self.uniffiCloneHandle(),
-        FfiConverterTypeIrohErrorKind_lower(kind),$0
+        FfiConverterTypeIrohErrorKind_lower(kind),uniffiCallStatus
     )
 })
 }
@@ -3997,8 +4094,9 @@ open func isKind(kind: IrohErrorKind) -> Bool  {
      */
 open func kind() -> IrohErrorKind  {
     return try!  FfiConverterTypeIrohErrorKind_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_iroherror_kind(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -4008,8 +4106,9 @@ open func kind() -> IrohErrorKind  {
      */
 open func message() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_iroherror_message(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -4020,8 +4119,9 @@ open func message() -> String  {
 public var debugDescription: String {
     return try!  FfiConverterString.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_iroherror_uniffi_trait_debug(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -4071,7 +4171,7 @@ public func FfiConverterTypeIrohError_lift(_ handle: UInt64) throws -> IrohError
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeIrohError_lower(_ value: IrohError) -> UInt64 {
+@Sendable public func FfiConverterTypeIrohError_lower(_ value: IrohError) -> UInt64 {
     return FfiConverterTypeIrohError.lower(value)
 }
 
@@ -4111,7 +4211,7 @@ public func FfiConverterTypeIrohError__as_error_lift(_ buf: RustBuffer) throws -
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeIrohError__as_error_lower(_ value: IrohError) -> RustBuffer {
+@Sendable public func FfiConverterTypeIrohError__as_error_lower(_ value: IrohError) -> RustBuffer {
     return FfiConverterTypeIrohError__as_error.lower(value)
 }
 
@@ -4189,8 +4289,7 @@ open func onChange()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_networkchangecallback_on_change(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -4235,7 +4334,8 @@ fileprivate struct UniffiCallbackInterfaceNetworkChangeCallback {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
                 guard let uniffiObj = try? FfiConverterTypeNetworkChangeCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4244,7 +4344,7 @@ fileprivate struct UniffiCallbackInterfaceNetworkChangeCallback {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: ()) in
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -4252,7 +4352,7 @@ fileprivate struct UniffiCallbackInterfaceNetworkChangeCallback {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -4338,7 +4438,7 @@ public func FfiConverterTypeNetworkChangeCallback_lift(_ handle: UInt64) throws 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeNetworkChangeCallback_lower(_ value: NetworkChangeCallback) -> UInt64 {
+@Sendable public func FfiConverterTypeNetworkChangeCallback_lower(_ value: NetworkChangeCallback) -> UInt64 {
     return FfiConverterTypeNetworkChangeCallback.lower(value)
 }
 
@@ -4418,8 +4518,7 @@ open func onChange(paths: [PathSnapshot])async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_pathchangecallback_on_change(
-                    self.uniffiCloneHandle(),
-                    FfiConverterSequenceTypePathSnapshot.lower(paths)
+                        self.uniffiCloneHandle(),FfiConverterSequenceTypePathSnapshot.lower(paths)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -4465,7 +4564,9 @@ fileprivate struct UniffiCallbackInterfacePathChangeCallback {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let paths = paths
+
+            let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
                 guard let uniffiObj = try? FfiConverterTypePathChangeCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4475,7 +4576,7 @@ fileprivate struct UniffiCallbackInterfacePathChangeCallback {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: ()) in
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -4483,7 +4584,7 @@ fileprivate struct UniffiCallbackInterfacePathChangeCallback {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -4569,7 +4670,7 @@ public func FfiConverterTypePathChangeCallback_lift(_ handle: UInt64) throws -> 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePathChangeCallback_lower(_ value: PathChangeCallback) -> UInt64 {
+@Sendable public func FfiConverterTypePathChangeCallback_lower(_ value: PathChangeCallback) -> UInt64 {
     return FfiConverterTypePathChangeCallback.lower(value)
 }
 
@@ -4649,8 +4750,7 @@ open func onEvent(event: PathEvent)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_patheventcallback_on_event(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypePathEvent_lower(event)
+                        self.uniffiCloneHandle(),FfiConverterTypePathEvent_lower(event)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -4696,7 +4796,9 @@ fileprivate struct UniffiCallbackInterfacePathEventCallback {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let event = event
+
+            let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
                 guard let uniffiObj = try? FfiConverterTypePathEventCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4706,7 +4808,7 @@ fileprivate struct UniffiCallbackInterfacePathEventCallback {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: ()) in
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -4714,7 +4816,7 @@ fileprivate struct UniffiCallbackInterfacePathEventCallback {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -4800,7 +4902,7 @@ public func FfiConverterTypePathEventCallback_lift(_ handle: UInt64) throws -> P
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePathEventCallback_lower(_ value: PathEventCallback) -> UInt64 {
+@Sendable public func FfiConverterTypePathEventCallback_lower(_ value: PathEventCallback) -> UInt64 {
     return FfiConverterTypePathEventCallback.lower(value)
 }
 
@@ -4890,9 +4992,10 @@ open class PresetImpl: Preset, @unchecked Sendable {
 
     
 open func apply(builder: EndpointBuilder)  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_preset_apply(
             self.uniffiCloneHandle(),
-        FfiConverterTypeEndpointBuilder_lower(builder),$0
+        FfiConverterTypeEndpointBuilder_lower(builder),uniffiCallStatus
     )
 }
 }
@@ -4931,7 +5034,8 @@ fileprivate struct UniffiCallbackInterfacePreset {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterTypePreset.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -5019,7 +5123,7 @@ public func FfiConverterTypePreset_lift(_ handle: UInt64) throws -> Preset {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePreset_lower(_ value: Preset) -> UInt64 {
+@Sendable public func FfiConverterTypePreset_lower(_ value: Preset) -> UInt64 {
     return FfiConverterTypePreset.lower(value)
 }
 
@@ -5088,9 +5192,10 @@ open class ProtocolCreatorImpl: ProtocolCreator, @unchecked Sendable {
     
 open func create(endpoint: Endpoint) -> ProtocolHandler  {
     return try!  FfiConverterTypeProtocolHandler_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_protocolcreator_create(
             self.uniffiCloneHandle(),
-        FfiConverterTypeEndpoint_lower(endpoint),$0
+        FfiConverterTypeEndpoint_lower(endpoint),uniffiCallStatus
     )
 })
 }
@@ -5129,7 +5234,8 @@ fileprivate struct UniffiCallbackInterfaceProtocolCreator {
             uniffiOutReturn: UnsafeMutablePointer<UInt64>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () throws -> ProtocolHandler = {
                 () throws -> ProtocolHandler in
                 guard let uniffiObj = try? FfiConverterTypeProtocolCreator.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -5217,7 +5323,7 @@ public func FfiConverterTypeProtocolCreator_lift(_ handle: UInt64) throws -> Pro
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeProtocolCreator_lower(_ value: ProtocolCreator) -> UInt64 {
+@Sendable public func FfiConverterTypeProtocolCreator_lower(_ value: ProtocolCreator) -> UInt64 {
     return FfiConverterTypeProtocolCreator.lower(value)
 }
 
@@ -5291,8 +5397,7 @@ open func accept(conn: Connection)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_protocolhandler_accept(
-                    self.uniffiCloneHandle(),
-                    FfiConverterTypeConnection_lower(conn)
+                        self.uniffiCloneHandle(),FfiConverterTypeConnection_lower(conn)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -5308,8 +5413,7 @@ open func shutdown()async   {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_protocolhandler_shutdown(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -5356,7 +5460,8 @@ fileprivate struct UniffiCallbackInterfaceProtocolHandler {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
                 guard let uniffiObj = try? FfiConverterTypeProtocolHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -5366,7 +5471,7 @@ fileprivate struct UniffiCallbackInterfaceProtocolHandler {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: ()) in
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -5374,7 +5479,7 @@ fileprivate struct UniffiCallbackInterfaceProtocolHandler {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -5396,7 +5501,8 @@ fileprivate struct UniffiCallbackInterfaceProtocolHandler {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () async throws -> () = {
                 () async throws -> () in
                 guard let uniffiObj = try? FfiConverterTypeProtocolHandler.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -5405,7 +5511,7 @@ fileprivate struct UniffiCallbackInterfaceProtocolHandler {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: ()) in
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -5413,7 +5519,7 @@ fileprivate struct UniffiCallbackInterfaceProtocolHandler {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultVoid(
@@ -5498,7 +5604,7 @@ public func FfiConverterTypeProtocolHandler_lift(_ handle: UInt64) throws -> Pro
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeProtocolHandler_lower(_ value: ProtocolHandler) -> UInt64 {
+@Sendable public func FfiConverterTypeProtocolHandler_lower(_ value: ProtocolHandler) -> UInt64 {
     return FfiConverterTypeProtocolHandler.lower(value)
 }
 
@@ -5606,8 +5712,7 @@ open func bytesRead()async throws  -> UInt64  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_recvstream_bytes_read(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -5623,8 +5728,7 @@ open func id()async  -> String  {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_recvstream_id(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -5644,8 +5748,7 @@ open func read(sizeLimit: UInt32)async throws  -> Data  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_recvstream_read(
-                    self.uniffiCloneHandle(),
-                    FfiConverterUInt32.lower(sizeLimit)
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(sizeLimit)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -5664,8 +5767,7 @@ open func readExact(size: UInt32)async throws  -> Data  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_recvstream_read_exact(
-                    self.uniffiCloneHandle(),
-                    FfiConverterUInt32.lower(size)
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(size)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -5684,8 +5786,7 @@ open func readToEnd(sizeLimit: UInt32)async throws  -> Data  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_recvstream_read_to_end(
-                    self.uniffiCloneHandle(),
-                    FfiConverterUInt32.lower(sizeLimit)
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(sizeLimit)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -5701,8 +5802,7 @@ open func receivedReset()async throws  -> UInt64?  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_recvstream_received_reset(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -5721,8 +5821,7 @@ open func stop(errorCode: UInt64)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_recvstream_stop(
-                    self.uniffiCloneHandle(),
-                    FfiConverterUInt64.lower(errorCode)
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(errorCode)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -5774,7 +5873,7 @@ public func FfiConverterTypeRecvStream_lift(_ handle: UInt64) throws -> RecvStre
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeRecvStream_lower(_ value: RecvStream) -> UInt64 {
+@Sendable public func FfiConverterTypeRecvStream_lower(_ value: RecvStream) -> UInt64 {
     return FfiConverterTypeRecvStream.lower(value)
 }
 
@@ -5890,7 +5989,8 @@ open class RelayMap: RelayMapProtocol, @unchecked Sendable, CustomStringConverti
      */
 public static func empty() -> RelayMap  {
     return try!  FfiConverterTypeRelayMap_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_constructor_relaymap_empty($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_constructor_relaymap_empty(uniffiCallStatus
     )
 })
 }
@@ -5901,8 +6001,9 @@ public static func empty() -> RelayMap  {
      */
 public static func fromUrls(urls: [String])throws  -> RelayMap  {
     return try  FfiConverterTypeRelayMap_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_relaymap_from_urls(
-        FfiConverterSequenceString.lower(urls),$0
+        FfiConverterSequenceString.lower(urls),uniffiCallStatus
     )
 })
 }
@@ -5914,9 +6015,10 @@ public static func fromUrls(urls: [String])throws  -> RelayMap  {
      */
 open func contains(url: String)throws  -> Bool  {
     return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_contains(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(url),$0
+        FfiConverterString.lower(url),uniffiCallStatus
     )
 })
 }
@@ -5926,9 +6028,10 @@ open func contains(url: String)throws  -> Bool  {
      */
 open func get(url: String)throws  -> RelayConfig?  {
     return try  FfiConverterOptionTypeRelayConfig.lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_get(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(url),$0
+        FfiConverterString.lower(url),uniffiCallStatus
     )
 })
 }
@@ -5937,9 +6040,10 @@ open func get(url: String)throws  -> RelayConfig?  {
      * Insert a relay (replacing any prior entry for the same URL).
      */
 open func insert(config: RelayConfig)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_insert(
             self.uniffiCloneHandle(),
-        FfiConverterTypeRelayConfig_lower(config),$0
+        FfiConverterTypeRelayConfig_lower(config),uniffiCallStatus
     )
 }
 }
@@ -5949,8 +6053,9 @@ open func insert(config: RelayConfig)throws   {try rustCallWithError(FfiConverte
      */
 open func isEmpty() -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_is_empty(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -5960,8 +6065,9 @@ open func isEmpty() -> Bool  {
      */
 open func len() -> UInt32  {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_len(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -5972,9 +6078,10 @@ open func len() -> UInt32  {
      */
 open func remove(url: String)throws  -> Bool  {
     return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_remove(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(url),$0
+        FfiConverterString.lower(url),uniffiCallStatus
     )
 })
 }
@@ -5984,8 +6091,9 @@ open func remove(url: String)throws  -> Bool  {
      */
 open func urls() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_urls(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -5996,8 +6104,9 @@ open func urls() -> [String]  {
 public var description: String {
     return try!  FfiConverterString.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymap_uniffi_trait_display(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -6041,7 +6150,7 @@ public func FfiConverterTypeRelayMap_lift(_ handle: UInt64) throws -> RelayMap {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeRelayMap_lower(_ value: RelayMap) -> UInt64 {
+@Sendable public func FfiConverterTypeRelayMap_lower(_ value: RelayMap) -> UInt64 {
     return FfiConverterTypeRelayMap.lower(value)
 }
 
@@ -6124,8 +6233,9 @@ open class RelayMode: RelayModeProtocol, @unchecked Sendable, CustomStringConver
      */
 public static func custom(map: RelayMap) -> RelayMode  {
     return try!  FfiConverterTypeRelayMode_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_relaymode_custom(
-        FfiConverterTypeRelayMap_lower(map),$0
+        FfiConverterTypeRelayMap_lower(map),uniffiCallStatus
     )
 })
 }
@@ -6135,8 +6245,9 @@ public static func custom(map: RelayMap) -> RelayMode  {
      */
 public static func customFromUrls(urls: [String])throws  -> RelayMode  {
     return try  FfiConverterTypeRelayMode_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_relaymode_custom_from_urls(
-        FfiConverterSequenceString.lower(urls),$0
+        FfiConverterSequenceString.lower(urls),uniffiCallStatus
     )
 })
 }
@@ -6146,7 +6257,8 @@ public static func customFromUrls(urls: [String])throws  -> RelayMode  {
      */
 public static func defaultMode() -> RelayMode  {
     return try!  FfiConverterTypeRelayMode_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_constructor_relaymode_default_mode($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_constructor_relaymode_default_mode(uniffiCallStatus
     )
 })
 }
@@ -6156,7 +6268,8 @@ public static func defaultMode() -> RelayMode  {
      */
 public static func disabled() -> RelayMode  {
     return try!  FfiConverterTypeRelayMode_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_constructor_relaymode_disabled($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_constructor_relaymode_disabled(uniffiCallStatus
     )
 })
 }
@@ -6166,7 +6279,8 @@ public static func disabled() -> RelayMode  {
      */
 public static func staging() -> RelayMode  {
     return try!  FfiConverterTypeRelayMode_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_constructor_relaymode_staging($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_constructor_relaymode_staging(uniffiCallStatus
     )
 })
 }
@@ -6178,8 +6292,9 @@ public static func staging() -> RelayMode  {
      */
 open func relayMap() -> RelayMap  {
     return try!  FfiConverterTypeRelayMap_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymode_relay_map(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -6190,8 +6305,9 @@ open func relayMap() -> RelayMap  {
 public var description: String {
     return try!  FfiConverterString.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_relaymode_uniffi_trait_display(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -6235,7 +6351,7 @@ public func FfiConverterTypeRelayMode_lift(_ handle: UInt64) throws -> RelayMode
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeRelayMode_lower(_ value: RelayMode) -> UInt64 {
+@Sendable public func FfiConverterTypeRelayMode_lower(_ value: RelayMode) -> UInt64 {
     return FfiConverterTypeRelayMode.lower(value)
 }
 
@@ -6330,8 +6446,9 @@ open class SecretKey: SecretKeyProtocol, @unchecked Sendable {
      */
 public static func fromBytes(bytes: Data)throws  -> SecretKey  {
     return try  FfiConverterTypeSecretKey_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_secretkey_from_bytes(
-        FfiConverterData.lower(bytes),$0
+        FfiConverterData.lower(bytes),uniffiCallStatus
     )
 })
 }
@@ -6341,7 +6458,8 @@ public static func fromBytes(bytes: Data)throws  -> SecretKey  {
      */
 public static func generate() -> SecretKey  {
     return try!  FfiConverterTypeSecretKey_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_constructor_secretkey_generate($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_constructor_secretkey_generate(uniffiCallStatus
     )
 })
 }
@@ -6353,8 +6471,9 @@ public static func generate() -> SecretKey  {
      */
 open func `public`() -> EndpointId  {
     return try!  FfiConverterTypeEndpointId_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_secretkey_public(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -6364,9 +6483,10 @@ open func `public`() -> EndpointId  {
      */
 open func sign(message: Data) -> Signature  {
     return try!  FfiConverterTypeSignature_lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_secretkey_sign(
             self.uniffiCloneHandle(),
-        FfiConverterData.lower(message),$0
+        FfiConverterData.lower(message),uniffiCallStatus
     )
 })
 }
@@ -6376,8 +6496,9 @@ open func sign(message: Data) -> Signature  {
      */
 open func toBytes() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_secretkey_to_bytes(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -6423,7 +6544,7 @@ public func FfiConverterTypeSecretKey_lift(_ handle: UInt64) throws -> SecretKey
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSecretKey_lower(_ value: SecretKey) -> UInt64 {
+@Sendable public func FfiConverterTypeSecretKey_lower(_ value: SecretKey) -> UInt64 {
     return FfiConverterTypeSecretKey.lower(value)
 }
 
@@ -6530,8 +6651,7 @@ open func finish()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_finish(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -6547,8 +6667,7 @@ open func id()async  -> String  {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_id(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -6565,8 +6684,7 @@ open func priority()async throws  -> Int32  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_priority(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_i32,
@@ -6585,8 +6703,7 @@ open func reset(errorCode: UInt64)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_reset(
-                    self.uniffiCloneHandle(),
-                    FfiConverterUInt64.lower(errorCode)
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(errorCode)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -6602,8 +6719,7 @@ open func setPriority(p: Int32)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_set_priority(
-                    self.uniffiCloneHandle(),
-                    FfiConverterInt32.lower(p)
+                        self.uniffiCloneHandle(),FfiConverterInt32.lower(p)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -6619,8 +6735,7 @@ open func stopped()async throws  -> UInt64?  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_stopped(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -6639,8 +6754,7 @@ open func write(buf: Data)async throws  -> UInt64  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_write(
-                    self.uniffiCloneHandle(),
-                    FfiConverterData.lower(buf)
+                        self.uniffiCloneHandle(),FfiConverterData.lower(buf)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_u64,
@@ -6659,8 +6773,7 @@ open func writeAll(buf: Data)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_sendstream_write_all(
-                    self.uniffiCloneHandle(),
-                    FfiConverterData.lower(buf)
+                        self.uniffiCloneHandle(),FfiConverterData.lower(buf)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -6712,7 +6825,7 @@ public func FfiConverterTypeSendStream_lift(_ handle: UInt64) throws -> SendStre
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSendStream_lower(_ value: SendStream) -> UInt64 {
+@Sendable public func FfiConverterTypeSendStream_lower(_ value: SendStream) -> UInt64 {
     return FfiConverterTypeSendStream.lower(value)
 }
 
@@ -6842,8 +6955,7 @@ open func name()async throws  -> String?  {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_servicesclient_name(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -6862,8 +6974,7 @@ open func ping()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_servicesclient_ping(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -6883,8 +6994,7 @@ open func pushMetrics()async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_servicesclient_push_metrics(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -6903,8 +7013,7 @@ open func setName(name: String)async throws   {
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_servicesclient_set_name(
-                    self.uniffiCloneHandle(),
-                    FfiConverterString.lower(name)
+                        self.uniffiCloneHandle(),FfiConverterString.lower(name)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -6924,8 +7033,7 @@ open func submitNetworkDiagnostics(send: Bool)async throws  -> DiagnosticsSummar
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_servicesclient_submit_network_diagnostics(
-                    self.uniffiCloneHandle(),
-                    FfiConverterBool.lower(send)
+                        self.uniffiCloneHandle(),FfiConverterBool.lower(send)
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_rust_buffer,
@@ -6977,7 +7085,7 @@ public func FfiConverterTypeServicesClient_lift(_ handle: UInt64) throws -> Serv
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeServicesClient_lower(_ value: ServicesClient) -> UInt64 {
+@Sendable public func FfiConverterTypeServicesClient_lower(_ value: ServicesClient) -> UInt64 {
     return FfiConverterTypeServicesClient.lower(value)
 }
 
@@ -7056,8 +7164,9 @@ open class Signature: SignatureProtocol, @unchecked Sendable, Equatable, Hashabl
      */
 public static func fromBytes(bytes: Data)throws  -> Signature  {
     return try  FfiConverterTypeSignature_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_constructor_signature_from_bytes(
-        FfiConverterData.lower(bytes),$0
+        FfiConverterData.lower(bytes),uniffiCallStatus
     )
 })
 }
@@ -7069,8 +7178,9 @@ public static func fromBytes(bytes: Data)throws  -> Signature  {
      */
 open func toBytes() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_signature_to_bytes(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -7081,8 +7191,9 @@ open func toBytes() -> Data  {
 public var description: String {
     return try!  FfiConverterString.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_signature_uniffi_trait_display(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -7091,9 +7202,10 @@ public var description: String {
 public static func == (self: Signature, other: Signature) -> Bool {
     return try!  FfiConverterBool.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_signature_uniffi_trait_eq_eq(
             self.uniffiCloneHandle(),
-        FfiConverterTypeSignature_lower(other),$0
+        FfiConverterTypeSignature_lower(other),uniffiCallStatus
     )
 }
     )
@@ -7102,8 +7214,9 @@ public static func == (self: Signature, other: Signature) -> Bool {
 public func hash(into hasher: inout Hasher) {
     let val = try!  FfiConverterUInt64.lift(
         try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_signature_uniffi_trait_hash(
-            self.uniffiCloneHandle(),$0
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
     )
@@ -7148,7 +7261,7 @@ public func FfiConverterTypeSignature_lift(_ handle: UInt64) throws -> Signature
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSignature_lower(_ value: Signature) -> UInt64 {
+@Sendable public func FfiConverterTypeSignature_lower(_ value: Signature) -> UInt64 {
     return FfiConverterTypeSignature.lower(value)
 }
 
@@ -7234,8 +7347,7 @@ open func stop()async   {
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_iroh_ffi_fn_method_watchhandle_stop(
-                    self.uniffiCloneHandle()
-                    
+                        self.uniffiCloneHandle()
                 )
             },
             pollFunc: ffi_iroh_ffi_rust_future_poll_void,
@@ -7288,7 +7400,7 @@ public func FfiConverterTypeWatchHandle_lift(_ handle: UInt64) throws -> WatchHa
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeWatchHandle_lower(_ value: WatchHandle) -> UInt64 {
+@Sendable public func FfiConverterTypeWatchHandle_lower(_ value: WatchHandle) -> UInt64 {
     return FfiConverterTypeWatchHandle.lower(value)
 }
 
@@ -7401,7 +7513,7 @@ public func FfiConverterTypeConnectionStats_lift(_ buf: RustBuffer) throws -> Co
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeConnectionStats_lower(_ value: ConnectionStats) -> RustBuffer {
+@Sendable public func FfiConverterTypeConnectionStats_lower(_ value: ConnectionStats) -> RustBuffer {
     return FfiConverterTypeConnectionStats.lower(value)
 }
 
@@ -7470,7 +7582,7 @@ public func FfiConverterTypeCounterStats_lift(_ buf: RustBuffer) throws -> Count
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeCounterStats_lower(_ value: CounterStats) -> RustBuffer {
+@Sendable public func FfiConverterTypeCounterStats_lower(_ value: CounterStats) -> RustBuffer {
     return FfiConverterTypeCounterStats.lower(value)
 }
 
@@ -7603,7 +7715,7 @@ public func FfiConverterTypeDiagnosticsSummary_lift(_ buf: RustBuffer) throws ->
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeDiagnosticsSummary_lower(_ value: DiagnosticsSummary) -> RustBuffer {
+@Sendable public func FfiConverterTypeDiagnosticsSummary_lower(_ value: DiagnosticsSummary) -> RustBuffer {
     return FfiConverterTypeDiagnosticsSummary.lower(value)
 }
 
@@ -7726,7 +7838,7 @@ public func FfiConverterTypeEndpointOptions_lift(_ buf: RustBuffer) throws -> En
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeEndpointOptions_lower(_ value: EndpointOptions) -> RustBuffer {
+@Sendable public func FfiConverterTypeEndpointOptions_lower(_ value: EndpointOptions) -> RustBuffer {
     return FfiConverterTypeEndpointOptions.lower(value)
 }
 
@@ -7849,7 +7961,7 @@ public func FfiConverterTypePathSnapshot_lift(_ buf: RustBuffer) throws -> PathS
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePathSnapshot_lower(_ value: PathSnapshot) -> RustBuffer {
+@Sendable public func FfiConverterTypePathSnapshot_lower(_ value: PathSnapshot) -> RustBuffer {
     return FfiConverterTypePathSnapshot.lower(value)
 }
 
@@ -7998,7 +8110,7 @@ public func FfiConverterTypePathStatsRecord_lift(_ buf: RustBuffer) throws -> Pa
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePathStatsRecord_lower(_ value: PathStatsRecord) -> RustBuffer {
+@Sendable public func FfiConverterTypePathStatsRecord_lower(_ value: PathStatsRecord) -> RustBuffer {
     return FfiConverterTypePathStatsRecord.lower(value)
 }
 
@@ -8063,7 +8175,7 @@ public func FfiConverterTypeRelayConfig_lift(_ buf: RustBuffer) throws -> RelayC
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeRelayConfig_lower(_ value: RelayConfig) -> RustBuffer {
+@Sendable public func FfiConverterTypeRelayConfig_lower(_ value: RelayConfig) -> RustBuffer {
     return FfiConverterTypeRelayConfig.lower(value)
 }
 
@@ -8173,7 +8285,7 @@ public func FfiConverterTypeServicesOptions_lift(_ buf: RustBuffer) throws -> Se
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeServicesOptions_lower(_ value: ServicesOptions) -> RustBuffer {
+@Sendable public func FfiConverterTypeServicesOptions_lower(_ value: ServicesOptions) -> RustBuffer {
     return FfiConverterTypeServicesOptions.lower(value)
 }
 
@@ -8286,12 +8398,13 @@ public func FfiConverterTypeServicesPresetOptions_lift(_ buf: RustBuffer) throws
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeServicesPresetOptions_lower(_ value: ServicesPresetOptions) -> RustBuffer {
+@Sendable public func FfiConverterTypeServicesPresetOptions_lower(_ value: ServicesPresetOptions) -> RustBuffer {
     return FfiConverterTypeServicesPresetOptions.lower(value)
 }
 
 
-public enum CallbackError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+public 
+enum CallbackError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
     
     
@@ -8356,12 +8469,11 @@ public func FfiConverterTypeCallbackError_lift(_ buf: RustBuffer) throws -> Call
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeCallbackError_lower(_ value: CallbackError) -> RustBuffer {
+@Sendable public func FfiConverterTypeCallbackError_lower(_ value: CallbackError) -> RustBuffer {
     return FfiConverterTypeCallbackError.lower(value)
 }
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 /**
  * Where an incoming connection came from.
  */
@@ -8451,13 +8563,12 @@ public func FfiConverterTypeIncomingAddr_lift(_ buf: RustBuffer) throws -> Incom
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeIncomingAddr_lower(_ value: IncomingAddr) -> RustBuffer {
+@Sendable public func FfiConverterTypeIncomingAddr_lower(_ value: IncomingAddr) -> RustBuffer {
     return FfiConverterTypeIncomingAddr.lower(value)
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 /**
  * The local address that received an incoming connection.
  */
@@ -8546,13 +8657,12 @@ public func FfiConverterTypeIncomingLocalAddr_lift(_ buf: RustBuffer) throws -> 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeIncomingLocalAddr_lower(_ value: IncomingLocalAddr) -> RustBuffer {
+@Sendable public func FfiConverterTypeIncomingLocalAddr_lower(_ value: IncomingLocalAddr) -> RustBuffer {
     return FfiConverterTypeIncomingLocalAddr.lower(value)
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 /**
  * Stable high-level error categories exposed across the FFI boundary.
  *
@@ -8746,13 +8856,12 @@ public func FfiConverterTypeIrohErrorKind_lift(_ buf: RustBuffer) throws -> Iroh
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeIrohErrorKind_lower(_ value: IrohErrorKind) -> RustBuffer {
+@Sendable public func FfiConverterTypeIrohErrorKind_lower(_ value: IrohErrorKind) -> RustBuffer {
     return FfiConverterTypeIrohErrorKind.lower(value)
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 /**
  * The logging level. See the rust (log crate)[https://docs.rs/log] for more information.
  */
@@ -8844,13 +8953,12 @@ public func FfiConverterTypeLogLevel_lift(_ buf: RustBuffer) throws -> LogLevel 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeLogLevel_lower(_ value: LogLevel) -> RustBuffer {
+@Sendable public func FfiConverterTypeLogLevel_lower(_ value: LogLevel) -> RustBuffer {
     return FfiConverterTypeLogLevel.lower(value)
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 /**
  * An event from `Connection::path_events`.
  */
@@ -8959,13 +9067,12 @@ public func FfiConverterTypePathEvent_lift(_ buf: RustBuffer) throws -> PathEven
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePathEvent_lower(_ value: PathEvent) -> RustBuffer {
+@Sendable public func FfiConverterTypePathEvent_lower(_ value: PathEvent) -> RustBuffer {
     return FfiConverterTypePathEvent.lower(value)
 }
 
 
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 /**
  * Which side of a connection we are.
  */
@@ -9035,7 +9142,7 @@ public func FfiConverterTypeSide_lift(_ buf: RustBuffer) throws -> Side {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSide_lower(_ value: Side) -> RustBuffer {
+@Sendable public func FfiConverterTypeSide_lower(_ value: Side) -> RustBuffer {
     return FfiConverterTypeSide.lower(value)
 }
 
@@ -9527,9 +9634,9 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
     }
 }
 private func uniffiTraitInterfaceCallAsync<T>(
-    makeCall: @escaping () async throws -> T,
-    handleSuccess: @escaping (T) -> (),
-    handleError: @escaping (Int8, RustBuffer) -> (),
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
     droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
 ) {
     let task = Task {
@@ -9558,10 +9665,10 @@ private func uniffiTraitInterfaceCallAsync<T>(
 }
 
 private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
-    makeCall: @escaping () async throws -> T,
-    handleSuccess: @escaping (T) -> (),
-    handleError: @escaping (Int8, RustBuffer) -> (),
-    lowerError: @escaping (E) -> RustBuffer,
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
+    lowerError: @escaping @Sendable (E) -> RustBuffer,
     droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
 ) {
     let task = Task {
@@ -9620,8 +9727,9 @@ public func uniffiForeignFutureHandleCountIrohFfi() -> Int {
  * Set the logging level.
  */
 public func setLogLevel(level: LogLevel)  {try! rustCall() {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_func_set_log_level(
-        FfiConverterTypeLogLevel_lower(level),$0
+        FfiConverterTypeLogLevel_lower(level),uniffiCallStatus
     )
 }
 }
@@ -9630,7 +9738,8 @@ public func setLogLevel(level: LogLevel)  {try! rustCall() {
  */
 public func presetMinimal() -> Preset  {
     return try!  FfiConverterTypePreset_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_func_preset_minimal($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_func_preset_minimal(uniffiCallStatus
     )
 })
 }
@@ -9639,7 +9748,8 @@ public func presetMinimal() -> Preset  {
  */
 public func presetN0() -> Preset  {
     return try!  FfiConverterTypePreset_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_func_preset_n0($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_func_preset_n0(uniffiCallStatus
     )
 })
 }
@@ -9648,7 +9758,8 @@ public func presetN0() -> Preset  {
  */
 public func presetN0DisableRelay() -> Preset  {
     return try!  FfiConverterTypePreset_lift(try! rustCall() {
-    uniffi_iroh_ffi_fn_func_preset_n0_disable_relay($0
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_func_preset_n0_disable_relay(uniffiCallStatus
     )
 })
 }
@@ -9664,8 +9775,9 @@ public func presetN0DisableRelay() -> Preset  {
  */
 public func presetIrohServices(options: ServicesPresetOptions)throws  -> Preset  {
     return try  FfiConverterTypePreset_lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
     uniffi_iroh_ffi_fn_func_preset_iroh_services(
-        FfiConverterTypeServicesPresetOptions_lower(options),$0
+        FfiConverterTypeServicesPresetOptions_lower(options),uniffiCallStatus
     )
 })
 }
@@ -9679,436 +9791,436 @@ private enum InitializationResult {
 // the code inside is only computed once.
 private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 30
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_iroh_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_iroh_ffi_checksum_func_set_log_level() != 52619) {
+    if (uniffi_iroh_ffi_checksum_func_set_log_level() != 4774) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_func_preset_minimal() != 1543) {
+    if (uniffi_iroh_ffi_checksum_func_preset_minimal() != 46782) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_func_preset_n0() != 14809) {
+    if (uniffi_iroh_ffi_checksum_func_preset_n0() != 39574) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_func_preset_n0_disable_relay() != 45395) {
+    if (uniffi_iroh_ffi_checksum_func_preset_n0_disable_relay() != 56278) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_func_preset_iroh_services() != 59955) {
+    if (uniffi_iroh_ffi_checksum_func_preset_iroh_services() != 25278) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_accepting_alpn() != 1935) {
+    if (uniffi_iroh_ffi_checksum_method_accepting_alpn() != 2108) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_accepting_connect() != 4822) {
+    if (uniffi_iroh_ffi_checksum_method_accepting_connect() != 4534) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connecting_alpn() != 43012) {
+    if (uniffi_iroh_ffi_checksum_method_connecting_alpn() != 65061) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connecting_connect() != 18409) {
+    if (uniffi_iroh_ffi_checksum_method_connecting_connect() != 28143) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connecting_remote_id() != 20505) {
+    if (uniffi_iroh_ffi_checksum_method_connecting_remote_id() != 12810) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_incoming_accept() != 17830) {
+    if (uniffi_iroh_ffi_checksum_method_incoming_accept() != 1827) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_incoming_ignore() != 3710) {
+    if (uniffi_iroh_ffi_checksum_method_incoming_ignore() != 47424) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_incoming_local_addr() != 49615) {
+    if (uniffi_iroh_ffi_checksum_method_incoming_local_addr() != 31705) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_incoming_refuse() != 32144) {
+    if (uniffi_iroh_ffi_checksum_method_incoming_refuse() != 10681) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_incoming_remote_addr() != 41074) {
+    if (uniffi_iroh_ffi_checksum_method_incoming_remote_addr() != 49751) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_incoming_remote_addr_validated() != 11914) {
+    if (uniffi_iroh_ffi_checksum_method_incoming_remote_addr_validated() != 12920) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_incoming_retry() != 5830) {
+    if (uniffi_iroh_ffi_checksum_method_incoming_retry() != 64064) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_bistream_recv() != 64172) {
+    if (uniffi_iroh_ffi_checksum_method_bistream_recv() != 55804) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_bistream_send() != 17421) {
+    if (uniffi_iroh_ffi_checksum_method_bistream_send() != 36464) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_accept_bi() != 24717) {
+    if (uniffi_iroh_ffi_checksum_method_connection_accept_bi() != 52218) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_accept_uni() != 14498) {
+    if (uniffi_iroh_ffi_checksum_method_connection_accept_uni() != 14414) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_alpn() != 24307) {
+    if (uniffi_iroh_ffi_checksum_method_connection_alpn() != 31323) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_close() != 4437) {
+    if (uniffi_iroh_ffi_checksum_method_connection_close() != 52922) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_close_reason() != 54740) {
+    if (uniffi_iroh_ffi_checksum_method_connection_close_reason() != 39219) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_closed() != 47559) {
+    if (uniffi_iroh_ffi_checksum_method_connection_closed() != 20491) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_datagram_send_buffer_space() != 43524) {
+    if (uniffi_iroh_ffi_checksum_method_connection_datagram_send_buffer_space() != 40845) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_max_datagram_size() != 57931) {
+    if (uniffi_iroh_ffi_checksum_method_connection_max_datagram_size() != 46953) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_open_bi() != 7884) {
+    if (uniffi_iroh_ffi_checksum_method_connection_open_bi() != 8623) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_open_uni() != 45141) {
+    if (uniffi_iroh_ffi_checksum_method_connection_open_uni() != 58791) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_paths() != 29415) {
+    if (uniffi_iroh_ffi_checksum_method_connection_paths() != 11028) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_read_datagram() != 7530) {
+    if (uniffi_iroh_ffi_checksum_method_connection_read_datagram() != 31243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_remote_id() != 30142) {
+    if (uniffi_iroh_ffi_checksum_method_connection_remote_id() != 36484) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_rtt() != 43391) {
+    if (uniffi_iroh_ffi_checksum_method_connection_rtt() != 57697) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_send_datagram() != 28522) {
+    if (uniffi_iroh_ffi_checksum_method_connection_send_datagram() != 36835) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_send_datagram_wait() != 48924) {
+    if (uniffi_iroh_ffi_checksum_method_connection_send_datagram_wait() != 348) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_set_max_concurrent_bi_streams() != 50250) {
+    if (uniffi_iroh_ffi_checksum_method_connection_set_max_concurrent_bi_streams() != 48175) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_set_max_concurrent_uni_streams() != 26941) {
+    if (uniffi_iroh_ffi_checksum_method_connection_set_max_concurrent_uni_streams() != 60706) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_set_receive_window() != 49973) {
+    if (uniffi_iroh_ffi_checksum_method_connection_set_receive_window() != 13028) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_side() != 41532) {
+    if (uniffi_iroh_ffi_checksum_method_connection_side() != 47904) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_stable_id() != 47103) {
+    if (uniffi_iroh_ffi_checksum_method_connection_stable_id() != 28667) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_stats() != 46010) {
+    if (uniffi_iroh_ffi_checksum_method_connection_stats() != 14479) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_watch_path_events() != 61648) {
+    if (uniffi_iroh_ffi_checksum_method_connection_watch_path_events() != 40286) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_connection_watch_paths() != 12199) {
+    if (uniffi_iroh_ffi_checksum_method_connection_watch_paths() != 12584) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_accept_next() != 38336) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_accept_next() != 6405) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_add_external_addr() != 65222) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_add_external_addr() != 57859) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_addr() != 25271) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_addr() != 35329) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_bound_sockets() != 64249) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_bound_sockets() != 34073) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_close() != 8483) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_close() != 31761) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_connect() != 28652) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_connect() != 3248) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_connect_pending() != 15705) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_connect_pending() != 63975) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_id() != 21819) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_id() != 25431) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_insert_relay() != 12359) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_insert_relay() != 23988) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_is_closed() != 32495) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_is_closed() != 19938) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_online() != 27176) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_online() != 42608) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_remote_addr() != 28984) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_remote_addr() != 8735) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_remove_external_addr() != 28593) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_remove_external_addr() != 22618) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_remove_relay() != 27801) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_remove_relay() != 51038) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_secret_key() != 53232) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_secret_key() != 14691) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_set_alpns() != 19499) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_set_alpns() != 42579) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_stats() != 39646) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_stats() != 57103) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_addr() != 33560) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_addr() != 47633) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_home_relay() != 61148) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_home_relay() != 64687) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_network_change() != 28710) {
+    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_network_change() != 12612) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_alpns() != 55626) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_alpns() != 40776) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_apply_minimal() != 3398) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_apply_minimal() != 42929) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_apply_n0() != 29986) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_apply_n0() != 30534) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_apply_n0_disable_relay() != 20494) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_apply_n0_disable_relay() != 37535) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_bind() != 5850) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_bind() != 20450) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_bind_addr() != 50528) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_bind_addr() != 45867) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_relay_mode() != 17405) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_relay_mode() != 22603) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_secret_key() != 1964) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_secret_key() != 42004) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_preset_apply() != 64281) {
+    if (uniffi_iroh_ffi_checksum_method_preset_apply() != 50751) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_protocolcreator_create() != 61404) {
+    if (uniffi_iroh_ffi_checksum_method_protocolcreator_create() != 29678) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_protocolhandler_accept() != 47317) {
+    if (uniffi_iroh_ffi_checksum_method_protocolhandler_accept() != 38198) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_protocolhandler_shutdown() != 18593) {
+    if (uniffi_iroh_ffi_checksum_method_protocolhandler_shutdown() != 33447) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_bytes_read() != 16585) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_bytes_read() != 53303) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_id() != 36775) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_id() != 53271) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_read() != 19153) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_read() != 38727) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_read_exact() != 6617) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_read_exact() != 57098) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_read_to_end() != 10448) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_read_to_end() != 5776) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_received_reset() != 7090) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_received_reset() != 58295) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_stop() != 6249) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_stop() != 14162) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_finish() != 43289) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_finish() != 30689) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_id() != 21729) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_id() != 20554) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_priority() != 120) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_priority() != 20465) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_reset() != 6025) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_reset() != 53843) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_set_priority() != 18123) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_set_priority() != 43416) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_stopped() != 18559) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_stopped() != 7333) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_write() != 30292) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_write() != 20647) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_write_all() != 64390) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_write_all() != 39069) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_iroherror_debug_message() != 33751) {
+    if (uniffi_iroh_ffi_checksum_method_iroherror_debug_message() != 52894) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_iroherror_is_kind() != 10479) {
+    if (uniffi_iroh_ffi_checksum_method_iroherror_is_kind() != 19585) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_iroherror_kind() != 11512) {
+    if (uniffi_iroh_ffi_checksum_method_iroherror_kind() != 23474) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_iroherror_message() != 60838) {
+    if (uniffi_iroh_ffi_checksum_method_iroherror_message() != 34263) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointid_fmt_short() != 41579) {
+    if (uniffi_iroh_ffi_checksum_method_endpointid_fmt_short() != 28024) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointid_to_bytes() != 28032) {
+    if (uniffi_iroh_ffi_checksum_method_endpointid_to_bytes() != 57411) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointid_verify() != 26422) {
+    if (uniffi_iroh_ffi_checksum_method_endpointid_verify() != 50243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_secretkey_public() != 4129) {
+    if (uniffi_iroh_ffi_checksum_method_secretkey_public() != 50278) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_secretkey_sign() != 46972) {
+    if (uniffi_iroh_ffi_checksum_method_secretkey_sign() != 10710) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_secretkey_to_bytes() != 48409) {
+    if (uniffi_iroh_ffi_checksum_method_secretkey_to_bytes() != 42345) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_signature_to_bytes() != 39387) {
+    if (uniffi_iroh_ffi_checksum_method_signature_to_bytes() != 16929) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointaddr_direct_addresses() != 63199) {
+    if (uniffi_iroh_ffi_checksum_method_endpointaddr_direct_addresses() != 10893) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointaddr_id() != 32503) {
+    if (uniffi_iroh_ffi_checksum_method_endpointaddr_id() != 44670) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointaddr_relay_url() != 24207) {
+    if (uniffi_iroh_ffi_checksum_method_endpointaddr_relay_url() != 33559) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_pathchangecallback_on_change() != 24759) {
+    if (uniffi_iroh_ffi_checksum_method_pathchangecallback_on_change() != 10621) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_patheventcallback_on_event() != 26147) {
+    if (uniffi_iroh_ffi_checksum_method_patheventcallback_on_event() != 8913) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymap_contains() != 54079) {
+    if (uniffi_iroh_ffi_checksum_method_relaymap_contains() != 45394) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymap_get() != 6837) {
+    if (uniffi_iroh_ffi_checksum_method_relaymap_get() != 12674) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymap_insert() != 45587) {
+    if (uniffi_iroh_ffi_checksum_method_relaymap_insert() != 51404) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymap_is_empty() != 18319) {
+    if (uniffi_iroh_ffi_checksum_method_relaymap_is_empty() != 20276) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymap_len() != 54399) {
+    if (uniffi_iroh_ffi_checksum_method_relaymap_len() != 61869) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymap_remove() != 22144) {
+    if (uniffi_iroh_ffi_checksum_method_relaymap_remove() != 7829) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymap_urls() != 732) {
+    if (uniffi_iroh_ffi_checksum_method_relaymap_urls() != 36709) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_relaymode_relay_map() != 38538) {
+    if (uniffi_iroh_ffi_checksum_method_relaymode_relay_map() != 33150) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_servicesclient_name() != 37977) {
+    if (uniffi_iroh_ffi_checksum_method_servicesclient_name() != 21129) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_servicesclient_ping() != 52471) {
+    if (uniffi_iroh_ffi_checksum_method_servicesclient_ping() != 55281) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_servicesclient_push_metrics() != 19984) {
+    if (uniffi_iroh_ffi_checksum_method_servicesclient_push_metrics() != 61188) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_servicesclient_set_name() != 56201) {
+    if (uniffi_iroh_ffi_checksum_method_servicesclient_set_name() != 19203) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_servicesclient_submit_network_diagnostics() != 36167) {
+    if (uniffi_iroh_ffi_checksum_method_servicesclient_submit_network_diagnostics() != 40284) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointticket_endpoint_addr() != 64212) {
+    if (uniffi_iroh_ffi_checksum_method_endpointticket_endpoint_addr() != 10879) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_addrchangecallback_on_change() != 35709) {
+    if (uniffi_iroh_ffi_checksum_method_addrchangecallback_on_change() != 49705) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_homerelaycallback_on_change() != 24411) {
+    if (uniffi_iroh_ffi_checksum_method_homerelaycallback_on_change() != 16326) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_networkchangecallback_on_change() != 8251) {
+    if (uniffi_iroh_ffi_checksum_method_networkchangecallback_on_change() != 62175) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_watchhandle_stop() != 5389) {
+    if (uniffi_iroh_ffi_checksum_method_watchhandle_stop() != 41622) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpoint_bind() != 33964) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpoint_bind() != 31276) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointbuilder_new() != 16347) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointbuilder_new() != 60364) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_bytes() != 63462) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_bytes() != 20129) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_string() != 47236) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_string() != 60066) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_secretkey_from_bytes() != 61009) {
+    if (uniffi_iroh_ffi_checksum_constructor_secretkey_from_bytes() != 26281) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_secretkey_generate() != 56581) {
+    if (uniffi_iroh_ffi_checksum_constructor_secretkey_generate() != 8917) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_signature_from_bytes() != 62207) {
+    if (uniffi_iroh_ffi_checksum_constructor_signature_from_bytes() != 62022) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointaddr_new() != 40386) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointaddr_new() != 31390) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_relaymap_empty() != 49514) {
+    if (uniffi_iroh_ffi_checksum_constructor_relaymap_empty() != 10950) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_relaymap_from_urls() != 678) {
+    if (uniffi_iroh_ffi_checksum_constructor_relaymap_from_urls() != 28588) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_relaymode_custom() != 51396) {
+    if (uniffi_iroh_ffi_checksum_constructor_relaymode_custom() != 11336) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_relaymode_custom_from_urls() != 49579) {
+    if (uniffi_iroh_ffi_checksum_constructor_relaymode_custom_from_urls() != 33878) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_relaymode_default_mode() != 17157) {
+    if (uniffi_iroh_ffi_checksum_constructor_relaymode_default_mode() != 2194) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_relaymode_disabled() != 42542) {
+    if (uniffi_iroh_ffi_checksum_constructor_relaymode_disabled() != 407) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_relaymode_staging() != 32490) {
+    if (uniffi_iroh_ffi_checksum_constructor_relaymode_staging() != 6308) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_servicesclient_create() != 11042) {
+    if (uniffi_iroh_ffi_checksum_constructor_servicesclient_create() != 15994) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointticket_from_addr() != 28196) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointticket_from_addr() != 39731) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointticket_from_string() != 3825) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointticket_from_string() != 64971) {
         return InitializationResult.apiChecksumMismatch
     }
 

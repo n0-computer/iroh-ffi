@@ -81,7 +81,7 @@ mkdir -p "$INCLUDE_DIR"
 # ${UDL_NAME}.swift (the Swift binding code), and ${UDL_NAME}FFI.modulemap
 # (a module declaration we ignore — we ship our own module.modulemap below
 # that names the module `Iroh` to match what the Swift consumer imports).
-cargo run --bin uniffi-bindgen generate --language swift --out-dir ./$INCLUDE_DIR --library "$TARGET_DIR/debug/lib${UDL_NAME}.dylib" --config uniffi.toml
+cargo run --bin uniffi-bindgen generate --language swift --out-dir ./$INCLUDE_DIR --library "$TARGET_DIR/debug/lib${UDL_NAME}.dylib"
 
 # Stage a single headers directory shared across every slice — same .h +
 # module.modulemap, so xcodebuild copies the same Headers/ into each slice.

@@ -43,7 +43,7 @@ iroh-tickets = { version = "1.0.0" }
 n0-error = { version = "1.0.0" }
 thiserror = "2.0"
 tokio = "1.25.0"
-uniffi = { version = "0.31.1", features = ["cli", "tokio"] }
+uniffi = { version = "0.33.0", features = ["cli", "tokio"] }
 url = "2.4"
 tracing = "0.1.40"
 tracing-subscriber = { version = "0.3.17" }
@@ -56,9 +56,6 @@ n0-future = "0.3"
 tempfile = "3.4"
 tracing-subscriber = { version = "0.3.17", features = ["env-filter"] }
 tokio = { version = "1", features = ["full"] }
-
-[build-dependencies]
-uniffi = { version = "0.31.1", features = ["build"] }
 
 [profile.release]
 lto = true

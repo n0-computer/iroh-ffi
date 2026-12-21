@@ -8,9 +8,8 @@
 
 set -eu
 
-# Env passed in from cargo-make: LIB_NAME=libiroh_ffi, UNIFFI_CONFIG=uniffi.toml.
+# Env passed in from cargo-make: LIB_NAME=libiroh_ffi.
 : "${LIB_NAME:?LIB_NAME must be set}"
-: "${UNIFFI_CONFIG:?UNIFFI_CONFIG must be set}"
 
 case "$(uname -s)" in
   Darwin)        EXT=dylib ;;
@@ -29,7 +28,7 @@ case "$(uname -s)" in
 esac
 
 cargo run --bin uniffi-bindgen generate --language kotlin \
-  --out-dir kotlin/lib/src/main/kotlin/ --config "$UNIFFI_CONFIG" --library "$LIB"
+  --out-dir kotlin/lib/src/main/kotlin/ --library "$LIB"
 
 mkdir -p kotlin/lib/src/main/resources/
 cp "$LIB" kotlin/lib/src/main/resources/

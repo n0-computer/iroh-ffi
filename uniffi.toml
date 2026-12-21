@@ -1,6 +1,10 @@
 [bindings.kotlin]
 package_name = "computer.iroh"
 cdylib_name = "iroh_ffi"
+# Without this, uniffiCloneHandle calls Reference.reachabilityFence (Java 9,
+# Android API 28) and the AAR crashes on API 24..27. The JVM jar shares the
+# generated file, so it gets the same setting.
+java_8_compatible = true
 # android = true   # enabling this injects androidx.annotation.RequiresApi
 #                  # and Build.VERSION_CODES.UPSIDE_DOWN_CAKE into iroh_ffi.kt,
 #                  # which can't compile under the pure JVM java-library plugin.
