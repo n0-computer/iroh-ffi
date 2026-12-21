@@ -94,7 +94,8 @@ def paired(base_paths, head_paths, warn, fail):
         hv = statistics.median(metric(h)[0] for _, h in pairs)
         unit = metric(pairs[0][0])[1]
         # CPU per run; positive means head used less CPU.
-        cpu = statistics.median((b["cpu_s"] / h["cpu_s"] - 1) * 100 for b, h in pairs if h["cpu_s"] > 0)
+        cpus = [(b["cpu_s"] / h["cpu_s"] - 1) * 100 for b, h in pairs if b["cpu_s"] > 0 and h["cpu_s"] > 0]
+        cpu = f"{statistics.median(cpus):+.0f}%" if cpus else "–"  # 0 where not measured (Windows)
         if fail is not None and med < -fail:
             status = "❌"
             failed.append(k)
@@ -104,7 +105,7 @@ def paired(base_paths, head_paths, warn, fail):
         else:
             status = "✅"
         per = " ".join(f"{d:+.0f}%" for d in deltas)
-        print(f"| {k[0]} | {k[1]} | {bv:.1f} {unit} | {hv:.1f} {unit} | **{med:+.1f}%** | {per} | {cpu:+.0f}% | {status} |")
+        print(f"| {k[0]} | {k[1]} | {bv:.1f} {unit} | {hv:.1f} {unit} | **{med:+.1f}%** | {per} | {cpu} | {status} |")
 
     print()
     print("Positive Δ means the head is faster (higher MiB/s, lower µs/op). "

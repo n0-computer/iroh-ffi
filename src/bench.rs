@@ -79,6 +79,13 @@ async fn rpc_client(conn: &Connection, n: usize) {
     }
 }
 
+#[cfg(not(unix))]
+fn cpu_time() -> Duration {
+    // Not measured off unix; cpu_s reports 0.
+    Duration::ZERO
+}
+
+#[cfg(unix)]
 fn cpu_time() -> Duration {
     // SAFETY: getrusage writes into the zeroed struct we pass it.
     let u = unsafe {
