@@ -1,6 +1,14 @@
 [bindings.kotlin]
 package_name = "computer.iroh"
 cdylib_name = "iroh_ffi"
+# uniffi 0.33+ otherwise emits java.lang.ref.Reference.reachabilityFence
+# (Java 9, Android API 28) in every object method, which would crash the AAR
+# on its minSdk 24..27 devices. With this set, uniffi uses a volatile write
+# instead, and frees objects through JNA's cleaner on every platform. (0.31
+# used java.lang.ref.Cleaner on the JVM, and JNA's cleaner only where that
+# class is missing, as on Android.) The JVM jar and the AAR share one
+# generated file, so this can't be set for Android alone.
+java_8_compatible = true
 # android = true   # enabling this injects androidx.annotation.RequiresApi
 #                  # and Build.VERSION_CODES.UPSIDE_DOWN_CAKE into iroh_ffi.kt,
 #                  # which can't compile under the pure JVM java-library plugin.

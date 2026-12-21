@@ -29,7 +29,7 @@ case "$(uname -s)" in
 esac
 
 cargo run --bin uniffi-bindgen generate --language kotlin \
-  --out-dir kotlin/lib/src/main/kotlin/ --config "$UNIFFI_CONFIG" --library "$LIB"
+  --out-dir kotlin/lib/src/main/kotlin/ --library "$LIB"
 
 mkdir -p kotlin/lib/src/main/resources/
 cp "$LIB" kotlin/lib/src/main/resources/

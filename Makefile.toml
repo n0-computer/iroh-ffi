@@ -179,7 +179,7 @@ cargo ndk -o ./kotlin/android/src/main/jniLibs \
   build --release
 bash scripts/verify_android_page_size.sh ./kotlin/android/src/main/jniLibs
 cargo run --bin uniffi-bindgen generate --language kotlin \
-  --out-dir kotlin/lib/src/main/kotlin/ --config "$UNIFFI_CONFIG" \
+  --out-dir kotlin/lib/src/main/kotlin/ \
   --library "$TARGET_DIR/debug/libiroh_ffi.so"
 '''
 
