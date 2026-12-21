@@ -74,7 +74,12 @@ await send.writeAll(Buffer.from('hello'))
 const data = await recv.readToEnd(1024)           // already a Uint8Array
 ```
 
-**New platform:** macOS on Intel (`@number0/iroh-darwin-x64`).
+**New platform, best-effort:** macOS on Intel (`@number0/iroh-darwin-x64`).
+Apple and Rust have both deprecated Intel macOS (macOS 26 is the last release
+for Intel Macs, and Rust 1.90 moved `x86_64-apple-darwin` to Tier 2), and we
+have no control over that. We'll publish it as long as it works, and remove it
+rather than fix it once it stops working. Don't depend on it long term. See
+the [package README](iroh-js/npm/darwin-x64/README.md).
 
 ### Python (`iroh`)
 
