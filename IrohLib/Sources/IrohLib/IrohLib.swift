@@ -10079,7 +10079,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_iroherror_message() != 34263) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointid_fmt_short() != 28024) {
+    if (uniffi_iroh_ffi_checksum_method_endpointid_fmt_short() != 50140) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointid_to_bytes() != 57411) {
@@ -10178,7 +10178,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_bytes() != 20129) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_string() != 60066) {
+    if (uniffi_iroh_ffi_checksum_constructor_endpointid_from_string() != 9421) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_constructor_secretkey_from_bytes() != 26281) {
