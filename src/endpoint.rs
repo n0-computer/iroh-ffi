@@ -16,7 +16,7 @@ use crate::{
 /// The TLS key exchange of an endpoint.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
 pub enum KeyExchange {
-    /// Offers the post-quantum hybrid X25519MLKEM768 first and falls back to X25519.
+    /// Offers post-quantum X25519MLKEM768 first and falls back to classical key exchange.
     #[default]
     PreferPostQuantum,
     /// Allows only X25519MLKEM768, on every TLS connection: to peers, relays and HTTPS services.
@@ -185,6 +185,8 @@ impl EndpointBuilder {
     }
 
     /// Set the TLS key exchange. Applied at bind, after any preset.
+    ///
+    /// `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
     pub fn key_exchange(&self, key_exchange: KeyExchange) {
         *self.key_exchange.lock().unwrap() = key_exchange;
     }

@@ -196,6 +196,11 @@ suite('endpoint', () => {
     await ep.close()
   })
 
+  test('Endpoint.bind takes the key exchange option', async () => {
+    const ep = await Endpoint.bind({ keyExchange: KeyExchange.RequirePostQuantum }, RelayMode.disabled())
+    await ep.close()
+  })
+
   test('networkChange resolves on a bound endpoint', async () => {
     const ep = await bindMinimal()
     await ep.networkChange()

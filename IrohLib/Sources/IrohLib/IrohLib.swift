@@ -2839,6 +2839,8 @@ public protocol EndpointBuilderProtocol: AnyObject, Sendable {
     
     /**
      * Set the TLS key exchange. Applied at bind, after any preset.
+     *
+     * `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
      */
     func keyExchange(keyExchange: KeyExchange) 
     
@@ -3022,6 +3024,8 @@ open func bindAddr(addr: String)throws   {try rustCallWithError(FfiConverterType
     
     /**
      * Set the TLS key exchange. Applied at bind, after any preset.
+     *
+     * `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
      */
 open func keyExchange(keyExchange: KeyExchange)  {try! rustCall() {
         uniffiCallStatus in
@@ -8825,7 +8829,7 @@ public func FfiConverterTypeIrohErrorKind_lift(_ buf: RustBuffer) throws -> Iroh
 public enum KeyExchange: Equatable, Hashable {
     
     /**
-     * Offers the post-quantum hybrid X25519MLKEM768 first and falls back to X25519.
+     * Offers post-quantum X25519MLKEM768 first and falls back to classical key exchange.
      */
     case preferPostQuantum
     /**
@@ -10198,7 +10202,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_endpointbuilder_bind_addr() != 45867) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_key_exchange() != 30483) {
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_key_exchange() != 57727) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointbuilder_min_relay_protocol_version() != 15983) {

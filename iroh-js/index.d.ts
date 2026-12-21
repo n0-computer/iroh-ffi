@@ -170,7 +170,11 @@ export declare class EndpointBuilder {
   minRelayProtocolVersion(version: RelayProtocolVersion): void
   /** Set the address the endpoint binds to (`host:port`). */
   bindAddr(addr: string): void
-  /** Set the TLS key exchange. Applied at bind, after any preset. */
+  /**
+   * Set the TLS key exchange. Applied at bind, after any preset.
+   *
+   * `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
+   */
   keyExchange(keyExchange: KeyExchange): void
   /** Bind the endpoint. */
   bind(): Promise<Endpoint>
@@ -394,7 +398,7 @@ export interface IncomingLocalAddr {
 
 /** The TLS key exchange of an endpoint. */
 export declare const enum KeyExchange {
-  /** Offers the post-quantum hybrid X25519MLKEM768 first and falls back to X25519. */
+  /** Offers post-quantum X25519MLKEM768 first and falls back to classical key exchange. */
   PreferPostQuantum = 'PreferPostQuantum',
   /** Allows only X25519MLKEM768, on every TLS connection: to peers, relays and HTTPS services. */
   RequirePostQuantum = 'RequirePostQuantum',
