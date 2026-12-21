@@ -21,6 +21,7 @@ iroh-relay = { version = "1.7.0", default-features = false }
 iroh-services = { version = "2.1.0", default-features = false }
 iroh-tickets = "1.0.0"
 n0-future = "0.3"
+rustls = { version = "0.23", default-features = false }
 tokio = "1.25.0"
 url = "2.4"
 tracing = "0.1.40"

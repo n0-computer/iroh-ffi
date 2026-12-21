@@ -9,6 +9,44 @@ use crate::{
     EndpointAddr, RelayMode, RelayProtocolVersion, RelayStatus, SecretKey, WatchHandle, path, watch,
 };
 
+/// The TLS key exchange of an endpoint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[napi(string_enum)]
+pub enum KeyExchange {
+    /// Offers post-quantum X25519MLKEM768 first and falls back to classical key exchange.
+    #[default]
+    PreferPostQuantum,
+    /// Allows only X25519MLKEM768, on every TLS connection: to peers, relays and HTTPS services.
+    RequirePostQuantum,
+}
+
+impl KeyExchange {
+    fn apply(self, builder: iroh::endpoint::Builder) -> Result<iroh::endpoint::Builder> {
+        match self {
+            KeyExchange::PreferPostQuantum => Ok(builder),
+            KeyExchange::RequirePostQuantum => {
+                let provider = iroh_relay::tls::default_provider();
+                let kx_groups: Vec<_> = provider
+                    .kx_groups
+                    .iter()
+                    .copied()
+                    .filter(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+                    .collect();
+                if kx_groups.is_empty() {
+                    return Err(
+                        anyhow::anyhow!("this build has no post-quantum key exchange").into(),
+                    );
+                }
+                let provider = rustls::crypto::CryptoProvider {
+                    kx_groups,
+                    ..(*provider).clone()
+                };
+                Ok(builder.crypto_provider(Arc::new(provider)))
+            }
+        }
+    }
+}
+
 /// A mutable handle to an endpoint builder.
 ///
 /// Mirrors the uniffi `EndpointBuilder`. A "preset" in JS is simply any
@@ -26,6 +64,7 @@ use crate::{
 pub struct EndpointBuilder {
     inner: std::sync::Mutex<Option<iroh::endpoint::Builder>>,
     key_pinned: std::sync::atomic::AtomicBool,
+    key_exchange: std::sync::Mutex<KeyExchange>,
 }
 
 impl EndpointBuilder {
@@ -33,6 +72,7 @@ impl EndpointBuilder {
         Self {
             inner: std::sync::Mutex::new(Some(builder)),
             key_pinned: std::sync::atomic::AtomicBool::new(false),
+            key_exchange: std::sync::Mutex::new(KeyExchange::default()),
         }
     }
 
@@ -142,6 +182,14 @@ impl EndpointBuilder {
         Ok(())
     }
 
+    /// Set the TLS key exchange. Applied at bind, after any preset.
+    ///
+    /// `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
+    #[napi]
+    pub fn key_exchange(&self, key_exchange: KeyExchange) {
+        *self.key_exchange.lock().unwrap() = key_exchange;
+    }
+
     /// Bind the endpoint.
     #[napi]
     pub async fn bind(&self) -> Result<Endpoint> {
@@ -151,6 +199,10 @@ impl EndpointBuilder {
             .unwrap()
             .take()
             .ok_or_else(|| anyhow::anyhow!("EndpointBuilder already consumed"))?;
+        // Presets install the default crypto provider, so the key exchange goes
+        // on last or a preset applied after it would silently undo it.
+        let key_exchange = *self.key_exchange.lock().unwrap();
+        let builder = key_exchange.apply(builder)?;
         let endpoint = builder.bind().await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(Endpoint { inner: endpoint })
     }
@@ -305,6 +357,8 @@ pub struct EndpointOptions {
     pub alpns: Option<Vec<Uint8Array>>,
     /// Minimum relay protocol version. Defaults to `V1`.
     pub min_relay_protocol_version: Option<RelayProtocolVersion>,
+    /// TLS key exchange. Defaults to `PreferPostQuantum`.
+    pub key_exchange: Option<KeyExchange>,
 }
 
 /// An iroh endpoint.
@@ -352,6 +406,9 @@ impl Endpoint {
         }
         if let Some(version) = options.min_relay_protocol_version {
             wrapper.min_relay_protocol_version(version);
+        }
+        if let Some(key_exchange) = options.key_exchange {
+            wrapper.key_exchange(key_exchange);
         }
 
         wrapper.bind().await

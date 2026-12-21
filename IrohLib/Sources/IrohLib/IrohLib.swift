@@ -2838,6 +2838,13 @@ public protocol EndpointBuilderProtocol: AnyObject, Sendable {
     func bindAddr(addr: String) throws 
     
     /**
+     * Set the TLS key exchange. Applied at bind, after any preset.
+     *
+     * `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
+     */
+    func keyExchange(keyExchange: KeyExchange) 
+    
+    /**
      * Sets the minimum relay protocol version. Defaults to `V1`.
      *
      * Relays without a version at or above it go unused, including the home
@@ -3011,6 +3018,20 @@ open func bindAddr(addr: String)throws   {try rustCallWithError(FfiConverterType
     uniffi_iroh_ffi_fn_method_endpointbuilder_bind_addr(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(addr),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Set the TLS key exchange. Applied at bind, after any preset.
+     *
+     * `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
+     */
+open func keyExchange(keyExchange: KeyExchange)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_method_endpointbuilder_key_exchange(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeKeyExchange_lower(keyExchange),uniffiCallStatus
     )
 }
 }
@@ -7574,6 +7595,10 @@ public struct EndpointOptions {
      */
     public var minRelayProtocolVersion: RelayProtocolVersion?
     /**
+     * TLS key exchange. Defaults to [`KeyExchange::PreferPostQuantum`].
+     */
+    public var keyExchange: KeyExchange?
+    /**
      * Custom protocols to accept on this endpoint, keyed by ALPN. If provided,
      * an internal router is spawned to dispatch incoming connections to the
      * supplied handlers.
@@ -7607,6 +7632,9 @@ public struct EndpointOptions {
          * Minimum relay protocol version. Defaults to [`RelayProtocolVersion::V1`].
          */minRelayProtocolVersion: RelayProtocolVersion? = nil, 
         /**
+         * TLS key exchange. Defaults to [`KeyExchange::PreferPostQuantum`].
+         */keyExchange: KeyExchange? = nil, 
+        /**
          * Custom protocols to accept on this endpoint, keyed by ALPN. If provided,
          * an internal router is spawned to dispatch incoming connections to the
          * supplied handlers.
@@ -7617,6 +7645,7 @@ public struct EndpointOptions {
         self.alpns = alpns
         self.relayMode = relayMode
         self.minRelayProtocolVersion = minRelayProtocolVersion
+        self.keyExchange = keyExchange
         self.protocols = protocols
     }
 
@@ -7642,6 +7671,7 @@ public struct FfiConverterTypeEndpointOptions: FfiConverterRustBuffer {
                 alpns: FfiConverterOptionSequenceData.read(from: &buf), 
                 relayMode: FfiConverterOptionTypeRelayMode.read(from: &buf), 
                 minRelayProtocolVersion: FfiConverterOptionTypeRelayProtocolVersion.read(from: &buf), 
+                keyExchange: FfiConverterOptionTypeKeyExchange.read(from: &buf), 
                 protocols: FfiConverterOptionDictionaryDataTypeProtocolCreator.read(from: &buf)
         )
     }
@@ -7653,6 +7683,7 @@ public struct FfiConverterTypeEndpointOptions: FfiConverterRustBuffer {
         FfiConverterOptionSequenceData.write(value.alpns, into: &buf)
         FfiConverterOptionTypeRelayMode.write(value.relayMode, into: &buf)
         FfiConverterOptionTypeRelayProtocolVersion.write(value.minRelayProtocolVersion, into: &buf)
+        FfiConverterOptionTypeKeyExchange.write(value.keyExchange, into: &buf)
         FfiConverterOptionDictionaryDataTypeProtocolCreator.write(value.protocols, into: &buf)
     }
 }
@@ -8792,6 +8823,81 @@ public func FfiConverterTypeIrohErrorKind_lift(_ buf: RustBuffer) throws -> Iroh
 
 
 /**
+ * The TLS key exchange of an endpoint.
+ */
+
+public enum KeyExchange: Equatable, Hashable {
+    
+    /**
+     * Offers post-quantum X25519MLKEM768 first and falls back to classical key exchange.
+     */
+    case preferPostQuantum
+    /**
+     * Allows only X25519MLKEM768, on every TLS connection: to peers, relays and HTTPS services.
+     */
+    case requirePostQuantum
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension KeyExchange: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKeyExchange: FfiConverterRustBuffer {
+    typealias SwiftType = KeyExchange
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KeyExchange {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .preferPostQuantum
+        
+        case 2: return .requirePostQuantum
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: KeyExchange, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .preferPostQuantum:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .requirePostQuantum:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKeyExchange_lift(_ buf: RustBuffer) throws -> KeyExchange {
+    return try FfiConverterTypeKeyExchange.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeKeyExchange_lower(_ value: KeyExchange) -> RustBuffer {
+    return FfiConverterTypeKeyExchange.lower(value)
+}
+
+
+
+/**
  * The logging level. See the rust (log crate)[https://docs.rs/log] for more information.
  */
 
@@ -9398,6 +9504,30 @@ fileprivate struct FfiConverterOptionTypeRelayConfig: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeRelayConfig.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeKeyExchange: FfiConverterRustBuffer {
+    typealias SwiftType = KeyExchange?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKeyExchange.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKeyExchange.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -10070,6 +10200,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointbuilder_bind_addr() != 45867) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_key_exchange() != 57727) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointbuilder_min_relay_protocol_version() != 15983) {

@@ -50,6 +50,7 @@ tracing-subscriber = { version = "0.3.17" }
 serde = { version = "1.0.196", features = ["derive"] }
 derive_more = { version = "2.0", features = ["debug"] }
 n0-future = "0.3"
+rustls = { version = "0.23", default-features = false }
 
 
 [dev-dependencies]
@@ -57,6 +58,7 @@ tempfile = "3.4"
 tracing-subscriber = { version = "0.3.17", features = ["env-filter"] }
 tokio = { version = "1", features = ["full"] }
 iroh-relay = { version = "1.7.0", features = ["server"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [profile.release]
 lto = true

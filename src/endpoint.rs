@@ -13,6 +13,43 @@ use crate::{
     RelayMode, RelayProtocolVersion, RelayStatus, SecretKey, Side, WatchHandle, path, watch,
 };
 
+/// The TLS key exchange of an endpoint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum KeyExchange {
+    /// Offers post-quantum X25519MLKEM768 first and falls back to classical key exchange.
+    #[default]
+    PreferPostQuantum,
+    /// Allows only X25519MLKEM768, on every TLS connection: to peers, relays and HTTPS services.
+    RequirePostQuantum,
+}
+
+impl KeyExchange {
+    fn apply(self, builder: iroh::endpoint::Builder) -> Result<iroh::endpoint::Builder, IrohError> {
+        match self {
+            KeyExchange::PreferPostQuantum => Ok(builder),
+            KeyExchange::RequirePostQuantum => {
+                let provider = iroh_relay::tls::default_provider();
+                let kx_groups: Vec<_> = provider
+                    .kx_groups
+                    .iter()
+                    .copied()
+                    .filter(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+                    .collect();
+                if kx_groups.is_empty() {
+                    return Err(IrohError::invalid_input(
+                        "this build has no post-quantum key exchange",
+                    ));
+                }
+                let provider = rustls::crypto::CryptoProvider {
+                    kx_groups,
+                    ..(*provider).clone()
+                };
+                Ok(builder.crypto_provider(Arc::new(provider)))
+            }
+        }
+    }
+}
+
 /// A mutable handle to an endpoint builder, handed to [`Preset::apply`].
 ///
 /// Mirrors the chainable surface of `iroh::endpoint::Builder` that a preset
@@ -24,6 +61,7 @@ use crate::{
 pub struct EndpointBuilder {
     inner: std::sync::Mutex<Option<iroh::endpoint::Builder>>,
     key_pinned: std::sync::atomic::AtomicBool,
+    key_exchange: std::sync::Mutex<KeyExchange>,
 }
 
 impl EndpointBuilder {
@@ -31,6 +69,7 @@ impl EndpointBuilder {
         Self {
             inner: std::sync::Mutex::new(Some(builder)),
             key_pinned: std::sync::atomic::AtomicBool::new(false),
+            key_exchange: std::sync::Mutex::new(KeyExchange::default()),
         }
     }
 
@@ -68,6 +107,14 @@ impl EndpointBuilder {
             .unwrap()
             .take()
             .ok_or_else(|| anyhow::anyhow!("EndpointBuilder already consumed").into())
+    }
+
+    // Presets install the default crypto provider, so the key exchange goes on
+    // last or a preset applied after it would silently undo it.
+    fn take_with_key_exchange(&self) -> Result<iroh::endpoint::Builder, IrohError> {
+        let builder = self.take_inner()?;
+        let key_exchange = *self.key_exchange.lock().unwrap();
+        key_exchange.apply(builder)
     }
 }
 
@@ -137,6 +184,13 @@ impl EndpointBuilder {
         self.map(|b| b.min_relay_protocol_version(version.into()));
     }
 
+    /// Set the TLS key exchange. Applied at bind, after any preset.
+    ///
+    /// `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
+    pub fn key_exchange(&self, key_exchange: KeyExchange) {
+        *self.key_exchange.lock().unwrap() = key_exchange;
+    }
+
     /// Set the address the endpoint binds to (`host:port`).
     pub fn bind_addr(&self, addr: String) -> Result<(), IrohError> {
         let socket = std::net::SocketAddr::from_str(&addr).map_err(anyhow::Error::from)?;
@@ -154,7 +208,7 @@ impl EndpointBuilder {
     /// `EndpointBuilder already consumed`.
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn bind(&self) -> Result<Arc<Endpoint>, IrohError> {
-        let builder = self.take_inner()?;
+        let builder = self.take_with_key_exchange()?;
         let endpoint = builder.bind().await.map_err(anyhow::Error::from)?;
         Ok(Arc::new(Endpoint::wrap(endpoint, None)))
     }
@@ -240,6 +294,9 @@ pub struct EndpointOptions {
     /// Minimum relay protocol version. Defaults to [`RelayProtocolVersion::V1`].
     #[uniffi(default = None)]
     pub min_relay_protocol_version: Option<RelayProtocolVersion>,
+    /// TLS key exchange. Defaults to [`KeyExchange::PreferPostQuantum`].
+    #[uniffi(default = None)]
+    pub key_exchange: Option<KeyExchange>,
     /// Custom protocols to accept on this endpoint, keyed by ALPN. If provided,
     /// an internal router is spawned to dispatch incoming connections to the
     /// supplied handlers.
@@ -364,8 +421,11 @@ impl Endpoint {
         if let Some(version) = options.min_relay_protocol_version {
             wrapper.min_relay_protocol_version(version);
         }
+        if let Some(key_exchange) = options.key_exchange {
+            wrapper.key_exchange(key_exchange);
+        }
 
-        let builder = wrapper.take_inner()?;
+        let builder = wrapper.take_with_key_exchange()?;
         let endpoint = builder.bind().await?;
 
         let router = match options.protocols {
@@ -1247,6 +1307,85 @@ mod tests {
         default.close().await.unwrap();
         v3.close().await.unwrap();
         relay.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_require_post_quantum_endpoints_connect() {
+        let server = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            alpns: Some(vec![TEST_ALPN.to_vec()]),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            key_exchange: Some(KeyExchange::RequirePostQuantum),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let server_addr = server.addr();
+        let server_task = {
+            let server = server.clone();
+            tokio::spawn(async move {
+                let incoming = server.accept_next().await.expect("incoming");
+                incoming.accept().await.unwrap().connect().await.unwrap()
+            })
+        };
+
+        let client = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            key_exchange: Some(KeyExchange::RequirePostQuantum),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let conn = client
+            .connect(&server_addr, TEST_ALPN.to_vec())
+            .await
+            .unwrap();
+        assert_eq!(conn.remote_id().to_string(), server.id().to_string());
+
+        server_task.await.unwrap();
+        client.close().await.unwrap();
+        server.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_require_post_quantum_set_before_preset_rejects_classical_peer() {
+        let builder = EndpointBuilder::new();
+        builder.key_exchange(KeyExchange::RequirePostQuantum);
+        builder.apply_n0();
+        builder.relay_mode(&RelayMode::disabled());
+        builder.alpns(vec![TEST_ALPN.to_vec()]);
+        let server = builder.bind().await.unwrap();
+        let server_addr = server.inner.addr();
+        let server_task = {
+            let server = server.clone();
+            tokio::spawn(async move {
+                if let Some(incoming) = server.accept_next().await
+                    && let Ok(accepting) = incoming.accept().await
+                {
+                    let _ = accepting.connect().await;
+                }
+            })
+        };
+
+        let classical = rustls::crypto::ring::default_provider();
+        let client = presets::Minimal
+            .apply(iroh::endpoint::Builder::empty())
+            .crypto_provider(Arc::new(classical))
+            .bind()
+            .await
+            .unwrap();
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client.connect(server_addr, TEST_ALPN),
+        )
+        .await
+        .expect("handshake did not finish");
+        assert!(res.is_err(), "a classical-only peer must be rejected");
+
+        server_task.abort();
+        client.close().await;
+        server.close().await.unwrap();
     }
 
     // Regression: stopped() must not hold the stream lock across its await.
