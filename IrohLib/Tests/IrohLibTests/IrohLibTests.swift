@@ -285,6 +285,21 @@ final class EndpointTests: XCTestCase {
         try await ep.close()
     }
 
+    func testEndpointMinRelayProtocolVersion() async throws {
+        let ep = try await Endpoint.bind(
+            options: EndpointOptions(preset: presetMinimal(), minRelayProtocolVersion: .v3)
+        )
+        try await ep.close()
+    }
+
+    func testEndpointBuilderMinRelayProtocolVersion() async throws {
+        let builder = EndpointBuilder()
+        builder.applyMinimal()
+        builder.minRelayProtocolVersion(version: .v3)
+        let ep = try await builder.bind()
+        try await ep.close()
+    }
+
     func testEndpointNetworkChange() async throws {
         let ep = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal()))
         await ep.networkChange()

@@ -5,7 +5,7 @@ use napi::{bindgen_prelude::*, threadsafe_function::ThreadsafeFunction};
 use napi_derive::napi;
 use tokio::sync::Mutex;
 
-use crate::{EndpointAddr, RelayMode, SecretKey, WatchHandle, path, watch};
+use crate::{EndpointAddr, RelayMode, RelayProtocolVersion, SecretKey, WatchHandle, path, watch};
 
 /// A mutable handle to an endpoint builder.
 ///
@@ -119,6 +119,15 @@ impl EndpointBuilder {
     pub fn relay_mode(&self, mode: &RelayMode) {
         let mode = mode.0.clone();
         self.map(|b| b.relay_mode(mode));
+    }
+
+    /// Sets the minimum relay protocol version. Defaults to `V1`.
+    ///
+    /// Relays without a version at or above it go unused, including the home
+    /// relays of endpoints this one dials.
+    #[napi]
+    pub fn min_relay_protocol_version(&self, version: RelayProtocolVersion) {
+        self.map(|b| b.min_relay_protocol_version(version.into()));
     }
 
     /// Set the address the endpoint binds to (`host:port`).
@@ -292,6 +301,8 @@ pub struct EndpointOptions {
     pub bind_addr: Option<String>,
     pub secret_key: Option<Uint8Array>,
     pub alpns: Option<Vec<Uint8Array>>,
+    /// Minimum relay protocol version. Defaults to `V1`.
+    pub min_relay_protocol_version: Option<RelayProtocolVersion>,
 }
 
 /// An iroh endpoint.
@@ -336,6 +347,9 @@ impl Endpoint {
         }
         if let Some(addr) = options.bind_addr {
             wrapper.bind_addr(addr)?;
+        }
+        if let Some(version) = options.min_relay_protocol_version {
+            wrapper.min_relay_protocol_version(version);
         }
 
         wrapper.bind().await

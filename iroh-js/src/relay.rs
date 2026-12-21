@@ -192,3 +192,27 @@ impl RelayMode {
         }
     }
 }
+
+/// A relay protocol version, mirroring `iroh::RelayProtocolVersion`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[napi(string_enum)]
+pub enum RelayProtocolVersion {
+    /// The only version before iroh 0.98.
+    V1,
+    /// The version iroh 0.98 introduced.
+    V2,
+    /// The version iroh-relay 1.6 introduced.
+    ///
+    /// Its handshake signature covers the dialed relay URL, so a relay can't replay it.
+    V3,
+}
+
+impl From<RelayProtocolVersion> for iroh::RelayProtocolVersion {
+    fn from(version: RelayProtocolVersion) -> Self {
+        match version {
+            RelayProtocolVersion::V1 => Self::V1,
+            RelayProtocolVersion::V2 => Self::V2,
+            RelayProtocolVersion::V3 => Self::V3,
+        }
+    }
+}

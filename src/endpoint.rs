@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use crate::{
     AddrChangeCallback, CallbackError, Connecting, EndpointAddr, EndpointId, HomeRelayCallback,
     Incoming, IrohError, PathChangeCallback, PathEventCallback, PathSnapshot, RelayConfig,
-    RelayMode, SecretKey, Side, WatchHandle, path, watch,
+    RelayMode, RelayProtocolVersion, SecretKey, Side, WatchHandle, path, watch,
 };
 
 /// A mutable handle to an endpoint builder, handed to [`Preset::apply`].
@@ -128,6 +128,14 @@ impl EndpointBuilder {
         self.map(|b| b.relay_mode(mode));
     }
 
+    /// Sets the minimum relay protocol version. Defaults to `V1`.
+    ///
+    /// Relays without a version at or above it go unused, including the home
+    /// relays of endpoints this one dials.
+    pub fn min_relay_protocol_version(&self, version: RelayProtocolVersion) {
+        self.map(|b| b.min_relay_protocol_version(version.into()));
+    }
+
     /// Set the address the endpoint binds to (`host:port`).
     pub fn bind_addr(&self, addr: String) -> Result<(), IrohError> {
         let socket = std::net::SocketAddr::from_str(&addr).map_err(anyhow::Error::from)?;
@@ -228,6 +236,9 @@ pub struct EndpointOptions {
     /// chosen [`Preset`] configures.
     #[uniffi(default = None)]
     pub relay_mode: Option<Arc<RelayMode>>,
+    /// Minimum relay protocol version. Defaults to [`RelayProtocolVersion::V1`].
+    #[uniffi(default = None)]
+    pub min_relay_protocol_version: Option<RelayProtocolVersion>,
     /// Custom protocols to accept on this endpoint, keyed by ALPN. If provided,
     /// an internal router is spawned to dispatch incoming connections to the
     /// supplied handlers.
@@ -348,6 +359,9 @@ impl Endpoint {
         }
         if let Some(addr) = options.bind_addr {
             wrapper.bind_addr(addr)?;
+        }
+        if let Some(version) = options.min_relay_protocol_version {
+            wrapper.min_relay_protocol_version(version);
         }
 
         let builder = wrapper.take_inner()?;
@@ -1164,6 +1178,51 @@ mod tests {
         server_task.await.unwrap();
         client.close().await.unwrap();
         server.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_min_relay_protocol_version_rejects_older_relay() {
+        use iroh::Watcher;
+        use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+        use n0_future::StreamExt;
+
+        let mut config = ServerConfig::default();
+        config.relay = Some(RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
+        let relay = Server::spawn(config).await.unwrap();
+        let relay_url = format!("http://{}", relay.http_addr().unwrap());
+        let bind = |version| {
+            Endpoint::bind(EndpointOptions {
+                preset: Some(crate::preset_minimal()),
+                relay_mode: Some(Arc::new(
+                    RelayMode::custom_from_urls(vec![relay_url.clone()]).unwrap(),
+                )),
+                min_relay_protocol_version: version,
+                ..Default::default()
+            })
+        };
+
+        let default = bind(None).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), default.online())
+            .await
+            .expect("the relay offers V2, so the default endpoint comes online");
+
+        let v3 = bind(Some(RelayProtocolVersion::V3)).await.unwrap();
+        let mut statuses = v3.inner.home_relay_status().stream();
+        let is_incompatible = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(statuses) = statuses.next().await {
+                if statuses.iter().any(|s| s.is_protocol_incompatible()) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .expect("the relay is never reported as lacking V3");
+        assert!(is_incompatible);
+
+        default.close().await.unwrap();
+        v3.close().await.unwrap();
+        relay.shutdown().await.unwrap();
     }
 
     // Regression: stopped() must not hold the stream lock across its await.

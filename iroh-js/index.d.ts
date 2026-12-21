@@ -159,6 +159,13 @@ export declare class EndpointBuilder {
   alpns(alpns: Array<Uint8Array>): void
   /** Set the relay mode. */
   relayMode(mode: RelayMode): void
+  /**
+   * Sets the minimum relay protocol version. Defaults to `V1`.
+   *
+   * Relays without a version at or above it go unused, including the home
+   * relays of endpoints this one dials.
+   */
+  minRelayProtocolVersion(version: RelayProtocolVersion): void
   /** Set the address the endpoint binds to (`host:port`). */
   bindAddr(addr: string): void
   /** Bind the endpoint. */
@@ -355,6 +362,8 @@ export interface EndpointOptions {
   bindAddr?: string
   secretKey?: Uint8Array
   alpns?: Array<Uint8Array>
+  /** Minimum relay protocol version. Defaults to `V1`. */
+  minRelayProtocolVersion?: RelayProtocolVersion
 }
 
 /** Where an incoming connection came from. */
@@ -461,6 +470,20 @@ export interface RelayConfig {
   url: string
   quicPort?: number
   authToken?: string
+}
+
+/** A relay protocol version, mirroring `iroh::RelayProtocolVersion`. */
+export declare const enum RelayProtocolVersion {
+  /** The only version before iroh 0.98. */
+  V1 = 'V1',
+  /** The version iroh 0.98 introduced. */
+  V2 = 'V2',
+  /**
+   * The version iroh-relay 1.6 introduced.
+   *
+   * Its handshake signature covers the dialed relay URL, so a relay can't replay it.
+   */
+  V3 = 'V3',
 }
 
 /** Build options for [`ServicesClient`]. */

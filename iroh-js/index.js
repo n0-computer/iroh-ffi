@@ -866,5 +866,6 @@ module.exports.presetIrohServices = nativeBinding.presetIrohServices
 module.exports.presetMinimal = nativeBinding.presetMinimal
 module.exports.presetN0 = nativeBinding.presetN0
 module.exports.presetN0DisableRelay = nativeBinding.presetN0DisableRelay
+module.exports.RelayProtocolVersion = nativeBinding.RelayProtocolVersion
 module.exports.setLogLevel = nativeBinding.setLogLevel
 module.exports.Side = nativeBinding.Side

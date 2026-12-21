@@ -171,6 +171,21 @@ class EndpointTest {
         ep.shutdown()
     }
 
+    @Test fun endpointMinRelayProtocolVersion() = runBlocking {
+        val ep = Endpoint.bind(
+            EndpointOptions(preset = presetMinimal(), minRelayProtocolVersion = RelayProtocolVersion.V3),
+        )
+        ep.shutdown()
+    }
+
+    @Test fun endpointBuilderMinRelayProtocolVersion() = runBlocking {
+        val builder = EndpointBuilder()
+        builder.applyMinimal()
+        builder.minRelayProtocolVersion(RelayProtocolVersion.V3)
+        val ep = builder.bind()
+        ep.shutdown()
+    }
+
     @Test fun endpointNetworkChange() = runBlocking {
         val ep = Endpoint.bind(EndpointOptions(preset = presetMinimal()))
         ep.networkChange()
