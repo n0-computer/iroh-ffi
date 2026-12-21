@@ -123,3 +123,5 @@ kotlin/android/src/main/jniLibs/
 /site
 
 /.xcode-verify-ddata
+# Throughput bench output (bench/run.sh)
+/bench/results/

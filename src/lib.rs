@@ -1,6 +1,8 @@
 mod accept;
 #[cfg(target_os = "android")]
 mod android_init;
+#[cfg(test)]
+mod bench;
 mod endpoint;
 mod error;
 mod key;
