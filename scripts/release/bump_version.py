@@ -173,7 +173,7 @@ def read_versions() -> dict[str, str]:
     for sp in sorted((REPO / "iroh-js" / "npm").glob("*/package.json")):
         found[str(sp.relative_to(REPO))] = json.loads(sp.read_text())["version"]
     # napi build bakes the version into every per-platform check in index.js.
-    baked = set(re.findall(r"bindingPackageVersion !== '([^']+)'", (REPO / "iroh-js/index.js").read_text()))
+    baked = set(re.findall(r"bindingPackageVersion\)? !== '([^']+)'", (REPO / "iroh-js/index.js").read_text()))
     found["iroh-js/index.js"] = baked.pop() if len(baked) == 1 else f"<{len(baked)} different values>"
     for sub, artifact in (("lib", "iroh"), ("android", "iroh-android")):
         grab(f"kotlin/{sub}/build.gradle.kts", f"kotlin/{sub}/build.gradle.kts",

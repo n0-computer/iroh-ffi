@@ -22,7 +22,7 @@ only one of them changed. Never publish a binding on its own. Users rely on a
 version number meaning the same Rust core and API in every language. The
 Kotlin AAR also requires the JAR of the same version.
 
-`python3 scripts/release/bump_version.py --check` fails unless all 20 version
+`python3 scripts/release/bump_version.py --check` fails unless all version
 literals agree. It runs:
 
 - on every PR (the `fmt + clippy + docs` job in `ci.yml`);
