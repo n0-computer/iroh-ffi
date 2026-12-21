@@ -166,12 +166,14 @@ class EndpointTest {
         val h2 = ep.watchHomeRelay(object : HomeRelayCallback {
             override suspend fun onChange(relayUrls: List<String>) {}
         })
-        val h3 = ep.watchNetworkChange(object : NetworkChangeCallback {
-            override suspend fun onChange() {}
-        })
         h1.stop()
         h2.stop()
-        h3.stop()
+        ep.shutdown()
+    }
+
+    @Test fun endpointNetworkChange() = runBlocking {
+        val ep = Endpoint.bind(EndpointOptions(preset = presetMinimal()))
+        ep.networkChange()
         ep.shutdown()
     }
 

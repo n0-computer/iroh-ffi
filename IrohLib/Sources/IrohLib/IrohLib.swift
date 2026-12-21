@@ -2026,6 +2026,14 @@ public protocol EndpointProtocol: AnyObject, Sendable {
     func isClosed()  -> Bool
     
     /**
+     * Notifies iroh that the network may have changed.
+     *
+     * Android doesn't report network changes to native code, so call this
+     * from the app's connectivity callbacks there.
+     */
+    func networkChange() async 
+    
+    /**
      * Resolves once the endpoint has a usable home relay.
      */
     func online() async 
@@ -2077,12 +2085,6 @@ public protocol EndpointProtocol: AnyObject, Sendable {
      * is currently connected to changes.
      */
     func watchHomeRelay(callback: HomeRelayCallback)  -> WatchHandle
-    
-    /**
-     * Register a callback that fires every time the underlying network stack
-     * reports a change (interface up/down, NAT change, roaming, etc.).
-     */
-    func watchNetworkChange(callback: NetworkChangeCallback)  -> WatchHandle
     
 }
 /**
@@ -2336,6 +2338,29 @@ open func isClosed() -> Bool  {
 }
     
     /**
+     * Notifies iroh that the network may have changed.
+     *
+     * Android doesn't report network changes to native code, so call this
+     * from the app's connectivity callbacks there.
+     */
+open func networkChange()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_iroh_ffi_fn_method_endpoint_network_change(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_iroh_ffi_rust_future_poll_void,
+            completeFunc: ffi_iroh_ffi_rust_future_complete_void,
+            freeFunc: ffi_iroh_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+    /**
      * Resolves once the endpoint has a usable home relay.
      */
 open func online()async   {
@@ -2479,20 +2504,6 @@ open func watchHomeRelay(callback: HomeRelayCallback) -> WatchHandle  {
     uniffi_iroh_ffi_fn_method_endpoint_watch_home_relay(
             self.uniffiCloneHandle(),
         FfiConverterTypeHomeRelayCallback_lower(callback),uniffiCallStatus
-    )
-})
-}
-    
-    /**
-     * Register a callback that fires every time the underlying network stack
-     * reports a change (interface up/down, NAT change, roaming, etc.).
-     */
-open func watchNetworkChange(callback: NetworkChangeCallback) -> WatchHandle  {
-    return try!  FfiConverterTypeWatchHandle_lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_iroh_ffi_fn_method_endpoint_watch_network_change(
-            self.uniffiCloneHandle(),
-        FfiConverterTypeNetworkChangeCallback_lower(callback),uniffiCallStatus
     )
 })
 }
@@ -4214,235 +4225,6 @@ public func FfiConverterTypeIrohError__as_error_lift(_ buf: RustBuffer) throws -
 @Sendable public func FfiConverterTypeIrohError__as_error_lower(_ value: IrohError) -> RustBuffer {
     return FfiConverterTypeIrohError__as_error.lower(value)
 }
-
-
-
-
-/**
- * Callback invoked when a network-stack change is detected (interface up/down,
- * roaming, etc.).
- */
-public protocol NetworkChangeCallback: AnyObject, Sendable {
-    
-    func onChange() async throws 
-    
-}
-/**
- * Callback invoked when a network-stack change is detected (interface up/down,
- * roaming, etc.).
- */
-open class NetworkChangeCallbackImpl: NetworkChangeCallback, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_iroh_ffi_fn_clone_networkchangecallback(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_iroh_ffi_fn_free_networkchangecallback(handle, $0) }
-    }
-
-    
-
-    
-open func onChange()async throws   {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_iroh_ffi_fn_method_networkchangecallback_on_change(
-                        self.uniffiCloneHandle()
-                )
-            },
-            pollFunc: ffi_iroh_ffi_rust_future_poll_void,
-            completeFunc: ffi_iroh_ffi_rust_future_complete_void,
-            freeFunc: ffi_iroh_ffi_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeCallbackError_lift
-        )
-}
-    
-
-    
-}
-
-
-
-// Put the implementation in a struct so we don't pollute the top-level namespace
-fileprivate struct UniffiCallbackInterfaceNetworkChangeCallback {
-
-    // Create the VTable using a series of closures.
-    // Swift automatically converts these into C callback functions.
-    //
-    // Store the vtable directly.
-    static let vtable: UniffiVTableCallbackInterfaceNetworkChangeCallback = UniffiVTableCallbackInterfaceNetworkChangeCallback(
-        uniffiFree: { (uniffiHandle: UInt64) -> () in
-            do {
-                try FfiConverterTypeNetworkChangeCallback.handleMap.remove(handle: uniffiHandle)
-            } catch {
-                print("Uniffi callback interface NetworkChangeCallback: handle missing in uniffiFree")
-            }
-        },
-        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
-            do {
-                return try FfiConverterTypeNetworkChangeCallback.handleMap.clone(handle: uniffiHandle)
-            } catch {
-                fatalError("Uniffi callback interface NetworkChangeCallback: handle missing in uniffiClone")
-            }
-        },
-        onChange: { (
-            uniffiHandle: UInt64,
-            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
-            uniffiCallbackData: UInt64,
-            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
-        ) in
-
-            let makeCall: @Sendable () async throws -> () = {
-                () async throws -> () in
-                guard let uniffiObj = try? FfiConverterTypeNetworkChangeCallback.handleMap.get(handle: uniffiHandle) else {
-                    throw UniffiInternalError.unexpectedStaleHandle
-                }
-                return try await uniffiObj.onChange(
-                )
-            }
-
-            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
-                uniffiFutureCallback(
-                    uniffiCallbackData,
-                    UniffiForeignFutureResultVoid(
-                        callStatus: RustCallStatus()
-                    )
-                )
-            }
-            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
-                uniffiFutureCallback(
-                    uniffiCallbackData,
-                    UniffiForeignFutureResultVoid(
-                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
-                    )
-                )
-            }
-            uniffiTraitInterfaceCallAsyncWithError(
-                makeCall: makeCall,
-                handleSuccess: uniffiHandleSuccess,
-                handleError: uniffiHandleError,
-                lowerError: FfiConverterTypeCallbackError_lower,
-                droppedCallback: uniffiOutDroppedCallback
-            )
-        }
-    )
-
-    // Rust stores this pointer for future callback invocations, so it must live
-    // for the process lifetime (not just for the init function call).
-    //
-    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
-    // This is safe because the pointee is initialized once during static init
-    // and never mutated by either side of the FFI.  Its fields are C function pointers.
-    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceNetworkChangeCallback> = {
-        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceNetworkChangeCallback>.allocate(capacity: 1)
-        ptr.initialize(to: vtable)
-        return UnsafePointer(ptr)
-    }()
-}
-
-private func uniffiCallbackInitNetworkChangeCallback() {
-    uniffi_iroh_ffi_fn_init_callback_vtable_networkchangecallback(UniffiCallbackInterfaceNetworkChangeCallback.vtablePtr)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeNetworkChangeCallback: FfiConverter {
-    fileprivate static let handleMap = UniffiHandleMap<NetworkChangeCallback>()
-
-    typealias FfiType = UInt64
-    typealias SwiftType = NetworkChangeCallback
-
-    public static func lift(_ handle: UInt64) throws -> NetworkChangeCallback {
-        if ((handle & 1) == 0) {
-            // Rust-generated handle, construct a new class that uses the handle to implement the
-            // interface
-            return NetworkChangeCallbackImpl(unsafeFromHandle: handle)
-        } else {
-            // Swift-generated handle, get the object from the handle map
-            return try handleMap.remove(handle: handle)
-        }
-    }
-
-    public static func lower(_ value: NetworkChangeCallback) -> UInt64 {
-         if let rustImpl = value as? NetworkChangeCallbackImpl {
-             // Rust-implemented object.  Clone the handle and return it
-            return rustImpl.uniffiCloneHandle()
-         } else {
-            // Swift object, generate a new vtable handle and return that.
-            return handleMap.insert(obj: value)
-         }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetworkChangeCallback {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: NetworkChangeCallback, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeNetworkChangeCallback_lift(_ handle: UInt64) throws -> NetworkChangeCallback {
-    return try FfiConverterTypeNetworkChangeCallback.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeNetworkChangeCallback_lower(_ value: NetworkChangeCallback) -> UInt64 {
-    return FfiConverterTypeNetworkChangeCallback.lower(value)
-}
-
-
 
 
 
@@ -9956,6 +9738,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_endpoint_is_closed() != 19938) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_iroh_ffi_checksum_method_endpoint_network_change() != 22704) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_iroh_ffi_checksum_method_endpoint_online() != 42608) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9981,9 +9766,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpoint_watch_home_relay() != 64687) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_iroh_ffi_checksum_method_endpoint_watch_network_change() != 12612) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointbuilder_alpns() != 40776) {
@@ -10163,9 +9945,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_homerelaycallback_on_change() != 16326) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_networkchangecallback_on_change() != 62175) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_iroh_ffi_checksum_method_watchhandle_stop() != 41622) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10226,7 +10005,6 @@ private let initializationResult: InitializationResult = {
 
     uniffiCallbackInitAddrChangeCallback()
     uniffiCallbackInitHomeRelayCallback()
-    uniffiCallbackInitNetworkChangeCallback()
     uniffiCallbackInitPathChangeCallback()
     uniffiCallbackInitPathEventCallback()
     uniffiCallbackInitPreset()

@@ -29,14 +29,6 @@ pub trait HomeRelayCallback: Send + Sync + 'static {
     async fn on_change(&self, relay_urls: Vec<String>) -> Result<(), CallbackError>;
 }
 
-/// Callback invoked when a network-stack change is detected (interface up/down,
-/// roaming, etc.).
-#[uniffi::export(with_foreign)]
-#[async_trait::async_trait]
-pub trait NetworkChangeCallback: Send + Sync + 'static {
-    async fn on_change(&self) -> Result<(), CallbackError>;
-}
-
 /// Handle to a running watcher task. Drop it (or call [`Self::stop`]) to
 /// unregister the callback.
 #[derive(uniffi::Object)]
@@ -92,23 +84,6 @@ pub(crate) fn spawn_home_relay_watch(
             let urls: Vec<String> = statuses.into_iter().map(|s| s.url().to_string()).collect();
             if let Err(err) = cb.on_change(urls).await {
                 tracing::warn!("home relay callback error: {err:?}");
-                break;
-            }
-        }
-    });
-    WatchHandle::new(AbortOnDropHandle::new(task))
-}
-
-pub(crate) fn spawn_network_change_watch(
-    handle: &tokio::runtime::Handle,
-    endpoint: iroh::Endpoint,
-    cb: Arc<dyn NetworkChangeCallback>,
-) -> WatchHandle {
-    let task = handle.spawn(async move {
-        loop {
-            endpoint.network_change().await;
-            if let Err(err) = cb.on_change().await {
-                tracing::warn!("network change callback error: {err:?}");
                 break;
             }
         }

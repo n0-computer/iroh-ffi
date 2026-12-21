@@ -276,17 +276,18 @@ final class EndpointTests: XCTestCase {
         final class RelayCb: HomeRelayCallback {
             func onChange(relayUrls: [String]) async throws {}
         }
-        final class NetCb: NetworkChangeCallback {
-            func onChange() async throws {}
-        }
 
         let ep = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal()))
         let h1 = ep.watchAddr(callback: AddrCb())
         let h2 = ep.watchHomeRelay(callback: RelayCb())
-        let h3 = ep.watchNetworkChange(callback: NetCb())
         await h1.stop()
         await h2.stop()
-        await h3.stop()
+        try await ep.close()
+    }
+
+    func testEndpointNetworkChange() async throws {
+        let ep = try await Endpoint.bind(options: EndpointOptions(preset: presetMinimal()))
+        await ep.networkChange()
         try await ep.close()
     }
 

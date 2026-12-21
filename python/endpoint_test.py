@@ -175,11 +175,6 @@ class _NoopHomeRelayCb(iroh.HomeRelayCallback):
         pass
 
 
-class _NoopNetworkChangeCb(iroh.NetworkChangeCallback):
-    async def on_change(self):
-        pass
-
-
 class _NoopPathChangeCb(iroh.PathChangeCallback):
     async def on_change(self, paths):
         pass
@@ -194,10 +189,14 @@ async def test_endpoint_watch_apis_no_panic():
     ep = await Endpoint.bind(EndpointOptions(preset=preset_minimal()))
     h1 = ep.watch_addr(_NoopAddrCb())
     h2 = ep.watch_home_relay(_NoopHomeRelayCb())
-    h3 = ep.watch_network_change(_NoopNetworkChangeCb())
     await h1.stop()
     await h2.stop()
-    await h3.stop()
+    await ep.close()
+
+
+async def test_endpoint_network_change():
+    ep = await Endpoint.bind(EndpointOptions(preset=preset_minimal()))
+    await ep.network_change()
     await ep.close()
 
 

@@ -435,6 +435,12 @@ impl Endpoint {
         self.inner.online().await;
     }
 
+    /// Notifies iroh that the network may have changed.
+    #[napi]
+    pub async fn network_change(&self) {
+        self.inner.network_change().await;
+    }
+
     /// Insert (or replace) a relay configuration at runtime.
     #[napi]
     pub async fn insert_relay(&self, config: crate::RelayConfig) -> Result<()> {
@@ -496,12 +502,6 @@ impl Endpoint {
     #[napi(ts_args_type = "callback: (relayUrls: Array<string>) => void")]
     pub fn watch_home_relay(&self, callback: ThreadsafeFunction<Vec<String>>) -> WatchHandle {
         watch::spawn_home_relay_watch(self.inner.clone(), callback)
-    }
-
-    /// Watch for network-stack changes.
-    #[napi(ts_args_type = "callback: () => void")]
-    pub fn watch_network_change(&self, callback: ThreadsafeFunction<()>) -> WatchHandle {
-        watch::spawn_network_change_watch(self.inner.clone(), callback)
     }
 
     /// Close the endpoint.

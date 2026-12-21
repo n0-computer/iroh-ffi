@@ -85,6 +85,8 @@ export declare class Endpoint {
   boundSockets(): Array<string>
   /** Resolves once the endpoint has a usable home relay. */
   online(): Promise<void>
+  /** Notifies iroh that the network may have changed. */
+  networkChange(): Promise<void>
   /** Insert (or replace) a relay configuration at runtime. */
   insertRelay(config: RelayConfig): Promise<void>
   /** Remove a relay configuration at runtime. */
@@ -99,8 +101,6 @@ export declare class Endpoint {
   watchAddr(callback: (addr: EndpointAddr) => void): WatchHandle
   /** Watch for changes to the connected relays. */
   watchHomeRelay(callback: (relayUrls: Array<string>) => void): WatchHandle
-  /** Watch for network-stack changes. */
-  watchNetworkChange(callback: () => void): WatchHandle
   /** Close the endpoint. */
   close(): Promise<void>
   /** True if the endpoint is closed. */
