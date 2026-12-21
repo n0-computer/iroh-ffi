@@ -8,6 +8,11 @@
 > npm i --save @number0/iroh
 ```
 
+**macOS on Intel is best-effort.** Apple and Rust have deprecated Intel
+macOS, so `@number0/iroh-darwin-x64` is likely to stop working in a future
+release. When it does, we'll remove it rather than fix it. See the
+[package README](https://github.com/n0-computer/iroh-ffi/blob/main/iroh-js/npm/darwin-x64/README.md).
+
 
 ## Development
 
