@@ -18,7 +18,7 @@ import kotlin.test.Test
 
 private val BENCH_ALPN = "iroh-ffi/bench/0".toByteArray()
 private const val MIB = 1024 * 1024
-private const val READ_SIZE = 64u * 1024u
+private const val READ_SIZE = 65536u
 
 private fun env(k: String, d: Int) = System.getenv(k)?.toIntOrNull() ?: d
 
