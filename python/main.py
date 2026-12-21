@@ -63,8 +63,6 @@ async def connect(ep, ticket_str):
 
 
 async def main():
-    iroh.iroh_ffi.uniffi_set_default_event_loop(asyncio.get_running_loop())
-
     parser = argparse.ArgumentParser(description="iroh-ffi Python demo")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("accept", help="bind an endpoint and accept one connection")

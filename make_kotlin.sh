@@ -32,7 +32,7 @@ LIB_PATH="$TARGET_DIR/debug/$LIB_NAME.$LIB_EXTENSION"
 # UniFfi bindgen. The `Endpoint.close` -> `shutdown` rename for Kotlin is
 # configured in `uniffi.toml` ([bindings.kotlin.rename]); no post-processing.
 echo "generating binding"
-cargo run --bin uniffi-bindgen generate --language kotlin --out-dir kotlin/lib/src/main/kotlin/ --config uniffi.toml --library "$LIB_PATH"
+cargo run --bin uniffi-bindgen generate --language kotlin --out-dir kotlin/lib/src/main/kotlin/ --library "$LIB_PATH"
 
 # copy cdylib to outdir
 mkdir -p kotlin/lib/src/main/resources/

@@ -1051,7 +1051,7 @@ mod tests {
                 let recv = bi.recv();
                 let send = bi.send();
                 let msg = recv.read_to_end(64).await.unwrap();
-                send.write_all(msg.clone()).await.unwrap();
+                send.write_all(msg).await.unwrap();
                 send.finish().await.unwrap();
 
                 // datagram echo

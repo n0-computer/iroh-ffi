@@ -25,7 +25,6 @@ skip_core_tasks = true
 
 [env]
 LIB_NAME = "libiroh_ffi"
-UNIFFI_CONFIG = "uniffi.toml"
 
 # ---------------------------------------------------------------------------
 # Formatting / lint / docs (Rust)
