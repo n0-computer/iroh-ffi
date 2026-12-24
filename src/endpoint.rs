@@ -646,6 +646,10 @@ impl Endpoint {
     }
 }
 
+/// The most a TLS 1.3 session can export: 255 blocks of its hash (RFC 8446, section 7.1), here
+/// SHA-384, the longest hash of any TLS 1.3 cipher suite.
+const MAX_KEYING_MATERIAL_LEN: u32 = 255 * 48;
+
 /// An active QUIC connection to a remote endpoint.
 #[derive(uniffi::Object)]
 pub struct Connection {
@@ -763,15 +767,23 @@ impl Connection {
 
     /// Derives `length` bytes of keying material from this connection's TLS session (RFC 5705).
     ///
-    /// Both peers calling this with the same `label` and `context` get the same bytes, which are
-    /// unique to this connection: a signature over them proves the signer is on this connection
-    /// and cannot be relayed into another one.
+    /// Both peers calling this with the same arguments get the same bytes, which are unique to this
+    /// connection: a signature over them proves the signer is on this connection and cannot be
+    /// relayed into another one. Use at least 32 bytes for that.
+    ///
+    /// Errors if `length` is 0 or more than the TLS session can derive.
     pub fn export_keying_material(
         &self,
         length: u32,
         label: Vec<u8>,
         context: Vec<u8>,
     ) -> Result<Vec<u8>, IrohError> {
+        // Checked before allocating, since `length` comes from the caller.
+        if length == 0 || length > MAX_KEYING_MATERIAL_LEN {
+            return Err(IrohError::invalid_input(format!(
+                "length must be between 1 and {MAX_KEYING_MATERIAL_LEN}"
+            )));
+        }
         let mut output = vec![0u8; length as usize];
         self.inner
             .export_keying_material(&mut output, &label, &context)?;
@@ -1200,6 +1212,61 @@ mod tests {
 
         conn.close(0, b"bye".to_vec()).unwrap();
         server_task.await.unwrap();
+        client.close().await.unwrap();
+        server.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_export_keying_material() {
+        const TEST_ALPN: &[u8] = b"iroh-ffi/test/0";
+        let server = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            alpns: Some(vec![TEST_ALPN.to_vec()]),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let client = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let server_addr = server.addr();
+
+        let export = |conn: &Connection, label: &[u8], context: &[u8]| {
+            conn.export_keying_material(32, label.to_vec(), context.to_vec())
+                .unwrap()
+        };
+
+        let mut exported = Vec::new();
+        for _ in 0..2 {
+            let (conn, server_conn) =
+                tokio::try_join!(client.connect(&server_addr, TEST_ALPN.to_vec()), async {
+                    let incoming = server.accept_next().await.unwrap();
+                    incoming.accept().await?.connect().await
+                })
+                .unwrap();
+
+            let material = export(&conn, b"label", b"context");
+            assert_eq!(material.len(), 32);
+            assert_eq!(material, export(&server_conn, b"label", b"context"));
+            assert_ne!(material, export(&conn, b"other label", b"context"));
+            assert_ne!(material, export(&conn, b"label", b"other context"));
+
+            for length in [0, MAX_KEYING_MATERIAL_LEN + 1, u32::MAX] {
+                let err = conn
+                    .export_keying_material(length, b"label".to_vec(), vec![])
+                    .unwrap_err();
+                assert_eq!(err.kind(), crate::IrohErrorKind::InvalidInput);
+            }
+
+            exported.push(material);
+        }
+        assert_ne!(exported[0], exported[1], "unique to each connection");
+
         client.close().await.unwrap();
         server.close().await.unwrap();
     }

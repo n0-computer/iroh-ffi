@@ -298,3 +298,31 @@ async def test_endpoint_builder_require_post_quantum():
     builder.apply_minimal()
     ep = await builder.bind()
     await ep.close()
+
+async def test_export_keying_material():
+    server = await Endpoint.bind(
+        EndpointOptions(preset=preset_n0(), alpns=[ALPN], relay_mode=RelayMode.disabled())
+    )
+    client = await Endpoint.bind(EndpointOptions(preset=preset_n0(), relay_mode=RelayMode.disabled()))
+    server_addr = server.addr()
+
+    async def accept():
+        return await (await (await server.accept_next()).accept()).connect()
+
+    exported = []
+    for _ in range(2):
+        conn, server_conn = await asyncio.gather(client.connect(server_addr, ALPN), accept())
+        material = conn.export_keying_material(32, b"label", b"context")
+        assert len(material) == 32
+        assert server_conn.export_keying_material(32, b"label", b"context") == material
+        assert conn.export_keying_material(32, b"other label", b"context") != material
+        assert conn.export_keying_material(32, b"label", b"other context") != material
+        for length in (0, 2**32 - 1):
+            with pytest.raises(iroh.IrohError) as exc_info:
+                conn.export_keying_material(length, b"label", b"context")
+            assert exc_info.value.kind() == iroh.IrohErrorKind.INVALID_INPUT
+        exported.append(material)
+    assert exported[0] != exported[1]
+
+    await client.close()
+    await server.close()

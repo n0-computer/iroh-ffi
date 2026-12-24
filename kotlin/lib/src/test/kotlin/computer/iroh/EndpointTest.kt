@@ -4,7 +4,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private val ALPN = "iroh-ffi/test/0".toByteArray()
@@ -117,6 +119,42 @@ class EndpointTest {
 
         conn.close(0, "bye".toByteArray())
         serverJob.await()
+        client.shutdown()
+        server.shutdown()
+    }
+
+    @Test fun exportKeyingMaterial() = runBlocking {
+        val server = Endpoint.bind(
+            EndpointOptions(
+                preset = presetN0(),
+                alpns = listOf(ALPN),
+                relayMode = RelayMode.disabled(),
+            ),
+        )
+        val client = Endpoint.bind(
+            EndpointOptions(preset = presetN0(), relayMode = RelayMode.disabled()),
+        )
+        val serverAddr = server.addr()
+        val label = "label".toByteArray()
+        val context = "context".toByteArray()
+
+        val exported = List(2) {
+            val accepted = async { server.acceptNext()!!.accept().connect() }
+            val conn = client.connect(serverAddr, ALPN)
+            val serverConn = accepted.await()
+            val material = conn.exportKeyingMaterial(32u, label, context)
+            assertEquals(32, material.size)
+            assertTrue(material contentEquals serverConn.exportKeyingMaterial(32u, label, context))
+            assertFalse(material contentEquals conn.exportKeyingMaterial(32u, "other label".toByteArray(), context))
+            assertFalse(material contentEquals conn.exportKeyingMaterial(32u, label, "other context".toByteArray()))
+            for (length in listOf(0u, UInt.MAX_VALUE)) {
+                val err = assertFailsWith<IrohException> { conn.exportKeyingMaterial(length, label, context) }
+                assertEquals(IrohErrorKind.INVALID_INPUT, err.kind())
+            }
+            material
+        }
+        assertFalse(exported[0] contentEquals exported[1])
+
         client.shutdown()
         server.shutdown()
     }

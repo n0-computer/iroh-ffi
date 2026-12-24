@@ -132,6 +132,35 @@ suite('endpoint', () => {
     await server.close()
   })
 
+  test('exportKeyingMaterial matches on both ends of one connection only', async () => {
+    const server = await bindServer()
+    const client = await bindClient()
+    const serverAddr = server.addr()
+    const accept = async () => (await (await server.acceptNext()).accept()).connect()
+
+    const label = Buffer.from('label')
+    const context = Buffer.from('context')
+    const exported = []
+    for (let i = 0; i < 2; i++) {
+      const [conn, serverConn] = await Promise.all([client.connect(serverAddr, ALPN), accept()])
+      const material = conn.exportKeyingMaterial(32, label, context)
+      assert.ok(material instanceof Uint8Array)
+      assert.equal(material.length, 32)
+      assert.deepEqual(serverConn.exportKeyingMaterial(32, label, context), material)
+      assert.notDeepEqual(conn.exportKeyingMaterial(32, Buffer.from('other label'), context), material)
+      assert.notDeepEqual(conn.exportKeyingMaterial(32, label, Buffer.from('other context')), material)
+      // The last three would become 32 if converted to a u32.
+      for (const length of [0, -1, NaN, 12241, 32.9, 2 ** 32 + 32, 32 - 2 ** 32]) {
+        assert.throws(() => conn.exportKeyingMaterial(length, label, context), /length must be an integer between/)
+      }
+      exported.push(material)
+    }
+    assert.notDeepEqual(exported[0], exported[1])
+
+    await client.close()
+    await server.close()
+  })
+
   // Regression: stopped() must not hold the stream lock across its await.
   test('SendStream.stopped() does not block concurrent writeAll', async () => {
     const server = await bindServer()

@@ -748,6 +748,10 @@ impl Connecting {
     }
 }
 
+/// The most a TLS 1.3 session can export: 255 blocks of its hash (RFC 8446, section 7.1), here
+/// SHA-384, the longest hash of any TLS 1.3 cipher suite.
+const MAX_KEYING_MATERIAL_LEN: u32 = 255 * 48;
+
 /// An active QUIC connection.
 #[napi]
 pub struct Connection(Arc<endpoint::Connection>);
@@ -841,6 +845,34 @@ impl Connection {
             endpoint::VarInt::from_u64(error_code.get_u64().1).map_err(anyhow::Error::from)?;
         self.0.close(code, &reason);
         Ok(())
+    }
+
+    /// Derives `length` bytes of keying material from this connection's TLS session (RFC 5705).
+    ///
+    /// Both peers calling this with the same arguments get the same bytes, which are unique to this
+    /// connection: a signature over them proves the signer is on this connection and cannot be
+    /// relayed into another one. Use at least 32 bytes for that.
+    ///
+    /// Throws if `length` is not a positive integer, or is more than the TLS session can derive.
+    #[napi]
+    pub fn export_keying_material(
+        &self,
+        length: f64,
+        label: Uint8Array,
+        context: Uint8Array,
+    ) -> Result<Uint8Array> {
+        // Taken as f64 because napi silently wraps or truncates a number that is not a u32.
+        if length.fract() != 0.0 || !(1.0..=f64::from(MAX_KEYING_MATERIAL_LEN)).contains(&length) {
+            return Err(anyhow::anyhow!(
+                "length must be an integer between 1 and {MAX_KEYING_MATERIAL_LEN}"
+            )
+            .into());
+        }
+        let mut output = vec![0u8; length as usize];
+        self.0
+            .export_keying_material(&mut output, &label, &context)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        Ok(output.into())
     }
 
     #[napi]

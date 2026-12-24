@@ -41,6 +41,16 @@ export declare class Connection {
   closed(): Promise<string>
   closeReason(): string | null
   close(errorCode: bigint, reason: Uint8Array): void
+  /**
+   * Derives `length` bytes of keying material from this connection's TLS session (RFC 5705).
+   *
+   * Both peers calling this with the same arguments get the same bytes, which are unique to this
+   * connection: a signature over them proves the signer is on this connection and cannot be
+   * relayed into another one. Use at least 32 bytes for that.
+   *
+   * Throws if `length` is not a positive integer, or is more than the TLS session can derive.
+   */
+  exportKeyingMaterial(length: number, label: Uint8Array, context: Uint8Array): Uint8Array
   sendDatagram(data: Uint8Array): void
   sendDatagramWait(data: Uint8Array): Promise<void>
   maxDatagramSize(): number | null
