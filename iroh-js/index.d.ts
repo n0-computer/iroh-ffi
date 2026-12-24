@@ -40,6 +40,13 @@ export declare class Connection {
   readDatagram(): Promise<Uint8Array>
   closed(): Promise<string>
   closeReason(): string | null
+  /**
+   * The error code and reason the peer closed this connection with.
+   *
+   * Null while the connection is open, or if it ended any other way: closed locally, timed out
+   * or failed.
+   */
+  applicationClose(): ApplicationClose | null
   close(errorCode: bigint, reason: Uint8Array): void
   sendDatagram(data: Uint8Array): void
   sendDatagramWait(data: Uint8Array): Promise<void>
@@ -336,6 +343,14 @@ export declare class Signature {
 export declare class WatchHandle {
   /** Stop the watcher, aborting the background task. */
   stop(): Promise<void>
+}
+
+/** What a peer passed to [`Connection::close`]. */
+export interface ApplicationClose {
+  /** The application error code. */
+  errorCode: bigint
+  /** The reason. QUIC truncates it to fit one packet. */
+  reason: Uint8Array
 }
 
 /** Flat snapshot of headline connection statistics. */

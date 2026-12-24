@@ -366,6 +366,15 @@ pub struct ConnectionStats {
     pub lost_bytes: i64,
 }
 
+/// What a peer passed to [`Connection::close`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ApplicationClose {
+    /// The application error code.
+    pub error_code: i64,
+    /// The reason. QUIC truncates it to fit one packet.
+    pub reason: Vec<u8>,
+}
+
 /// An iroh endpoint.
 ///
 /// Bind one with [`Endpoint::bind`]. Provide protocol handlers via
@@ -722,6 +731,21 @@ impl Connection {
     /// If the connection is closed, the reason why. None if still open.
     pub fn close_reason(&self) -> Option<String> {
         self.inner.close_reason().map(|s| s.to_string())
+    }
+
+    /// The error code and reason the peer closed this connection with.
+    ///
+    /// None while the connection is open, or if it ended any other way: closed locally, timed out
+    /// or failed.
+    pub fn application_close(&self) -> Option<ApplicationClose> {
+        match self.inner.close_reason()? {
+            endpoint::ConnectionError::ApplicationClosed(close) => Some(ApplicationClose {
+                // A QUIC varint, so at most 62 bits.
+                error_code: close.error_code.into_inner() as i64,
+                reason: close.reason.to_vec(),
+            }),
+            _ => None,
+        }
     }
 
     /// Close the connection immediately with the given application error code.
@@ -1242,6 +1266,49 @@ mod tests {
         send.finish().await.unwrap();
 
         server_task.await.unwrap();
+        client.close().await.unwrap();
+        server.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_application_close() {
+        const TEST_ALPN: &[u8] = b"iroh-ffi/test/0";
+        let server = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            alpns: Some(vec![TEST_ALPN.to_vec()]),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let client = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let server_addr = server.addr();
+
+        let (conn, server_conn) =
+            tokio::try_join!(client.connect(&server_addr, TEST_ALPN.to_vec()), async {
+                let incoming = server.accept_next().await.unwrap();
+                incoming.accept().await?.connect().await
+            })
+            .unwrap();
+        assert_eq!(server_conn.application_close(), None, "still open");
+
+        conn.close(42, b"bye".to_vec()).unwrap();
+        assert_eq!(conn.application_close(), None, "closed locally");
+        server_conn.closed().await;
+        assert_eq!(
+            server_conn.application_close(),
+            Some(ApplicationClose {
+                error_code: 42,
+                reason: b"bye".to_vec(),
+            })
+        );
+
         client.close().await.unwrap();
         server.close().await.unwrap();
     }

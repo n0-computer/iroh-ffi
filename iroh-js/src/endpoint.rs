@@ -345,6 +345,15 @@ pub struct ConnectionStats {
     pub lost_bytes: i64,
 }
 
+/// What a peer passed to [`Connection::close`].
+#[napi(object)]
+pub struct ApplicationClose {
+    /// The application error code.
+    pub error_code: BigInt,
+    /// The reason. QUIC truncates it to fit one packet.
+    pub reason: Uint8Array,
+}
+
 /// Options passed to [`Endpoint::bind`].
 ///
 /// `bind` applies the n0 preset by default. For a custom preset use
@@ -833,6 +842,21 @@ impl Connection {
     #[napi]
     pub fn close_reason(&self) -> Option<String> {
         self.0.close_reason().map(|s| s.to_string())
+    }
+
+    /// The error code and reason the peer closed this connection with.
+    ///
+    /// Null while the connection is open, or if it ended any other way: closed locally, timed out
+    /// or failed.
+    #[napi]
+    pub fn application_close(&self) -> Option<ApplicationClose> {
+        match self.0.close_reason()? {
+            endpoint::ConnectionError::ApplicationClosed(close) => Some(ApplicationClose {
+                error_code: close.error_code.into_inner().into(),
+                reason: close.reason.to_vec().into(),
+            }),
+            _ => None,
+        }
     }
 
     #[napi]

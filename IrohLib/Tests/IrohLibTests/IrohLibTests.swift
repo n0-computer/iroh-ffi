@@ -369,6 +369,35 @@ final class EndpointTests: XCTestCase {
         try await server.close()
     }
 
+    func testApplicationClose() async throws {
+        let server = try await Endpoint.bind(
+            options: EndpointOptions(
+                preset: presetN0(),
+                alpns: [ALPN],
+                relayMode: RelayMode.disabled()
+            )
+        )
+        let client = try await Endpoint.bind(
+            options: EndpointOptions(preset: presetN0(), relayMode: RelayMode.disabled())
+        )
+        let serverAddr = server.addr()
+        let accepted = Task { try await server.acceptNext()!.accept().connect() }
+        let conn = try await client.connect(addr: serverAddr, alpn: ALPN)
+        let serverConn = try await accepted.value
+        XCTAssertNil(serverConn.applicationClose())
+
+        try conn.close(errorCode: 42, reason: Data("bye".utf8))
+        XCTAssertNil(conn.applicationClose())
+        _ = await serverConn.closed()
+        XCTAssertEqual(
+            serverConn.applicationClose(),
+            ApplicationClose(errorCode: 42, reason: Data("bye".utf8))
+        )
+
+        try await client.close()
+        try await server.close()
+    }
+
     func testUniStream() async throws {
         let server = try await Endpoint.bind(
             options: EndpointOptions(

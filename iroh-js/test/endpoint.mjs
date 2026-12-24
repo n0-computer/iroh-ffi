@@ -229,6 +229,28 @@ suite('endpoint', () => {
     await server.close()
   })
 
+  test('applicationClose has the code and reason the peer closed with', async () => {
+    const server = await bindServer()
+    const client = await bindClient()
+    const serverAddr = server.addr()
+    const accept = async () => (await (await server.acceptNext()).accept()).connect()
+
+    const [conn, serverConn] = await Promise.all([client.connect(serverAddr, ALPN), accept()])
+    assert.strictEqual(serverConn.applicationClose(), null)
+
+    // Larger than a JS number can hold exactly.
+    const code = (1n << 61n) + 1n
+    conn.close(code, Buffer.from('bye'))
+    assert.strictEqual(conn.applicationClose(), null)
+    await serverConn.closed()
+    const close = serverConn.applicationClose()
+    assert.strictEqual(close.errorCode, code)
+    assert.equal(Buffer.from(close.reason).toString('utf8'), 'bye')
+
+    await client.close()
+    await server.close()
+  })
+
   test('unidirectional stream', async () => {
     const server = await bindServer()
     const serverAddr = server.addr()

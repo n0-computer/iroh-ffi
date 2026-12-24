@@ -248,6 +248,34 @@ class EndpointTest {
         server.shutdown()
     }
 
+    @Test fun applicationClose() = runBlocking {
+        val server = Endpoint.bind(
+            EndpointOptions(
+                preset = presetN0(),
+                alpns = listOf(ALPN),
+                relayMode = RelayMode.disabled(),
+            ),
+        )
+        val client = Endpoint.bind(
+            EndpointOptions(preset = presetN0(), relayMode = RelayMode.disabled()),
+        )
+        val serverAddr = server.addr()
+        val accepted = async { server.acceptNext()!!.accept().connect() }
+        val conn = client.connect(serverAddr, ALPN)
+        val serverConn = accepted.await()
+        assert(serverConn.applicationClose() == null)
+
+        conn.close(42, "bye".toByteArray())
+        assert(conn.applicationClose() == null)
+        serverConn.closed()
+        val close = serverConn.applicationClose()!!
+        assert(close.errorCode == 42L)
+        assert(String(close.reason) == "bye")
+
+        client.shutdown()
+        server.shutdown()
+    }
+
     @Test fun uniStream() = runBlocking {
         val server = Endpoint.bind(
             EndpointOptions(
