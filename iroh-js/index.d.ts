@@ -176,6 +176,8 @@ export declare class EndpointBuilder {
    * `RequirePostQuantum` installs a crypto provider, so `bind` then works without a preset.
    */
   keyExchange(keyExchange: KeyExchange): void
+  /** Set the QUIC transport settings, replacing any set before. */
+  transportConfig(config: QuicTransportConfig): void
   /** Bind the endpoint. */
   bind(): Promise<Endpoint>
 }
@@ -380,6 +382,8 @@ export interface EndpointOptions {
   minRelayProtocolVersion?: RelayProtocolVersion
   /** TLS key exchange. Defaults to `PreferPostQuantum`. */
   keyExchange?: KeyExchange
+  /** QUIC transport settings. Defaults to whatever the preset configures. */
+  transportConfig?: QuicTransportConfig
 }
 
 /** Where an incoming connection came from. */
@@ -488,6 +492,17 @@ export declare function presetN0(builder: EndpointBuilder): void
 
 /** The n0 preset with relays disabled. */
 export declare function presetN0DisableRelay(builder: EndpointBuilder): void
+
+/** QUIC transport settings for every connection of an endpoint. Unset fields keep iroh's defaults. */
+export interface QuicTransportConfig {
+  /**
+   * Period of inactivity (ms) before sending a keep-alive packet. Defaults to 5000.
+   *
+   * Must be lower than the idle timeout of both peers to be effective. Each network path also
+   * sends its own keep-alives every 5 seconds, which this does not change.
+   */
+  keepAliveIntervalMs?: number
+}
 
 /** Config for a single relay server. */
 export interface RelayConfig {

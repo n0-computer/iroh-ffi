@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 import iroh
-from iroh import Endpoint, EndpointBuilder, EndpointOptions, EndpointTicket, KeyExchange, RelayMode, RelayProtocolVersion, preset_minimal, preset_n0
+from iroh import Endpoint, EndpointBuilder, EndpointOptions, EndpointTicket, KeyExchange, QuicTransportConfig, RelayMode, RelayProtocolVersion, preset_minimal, preset_n0
 
 ALPN = b"iroh-ffi/test/0"
 
@@ -270,6 +270,25 @@ async def test_endpoint_min_relay_protocol_version():
     )
     await ep.close()
 
+
+async def test_endpoint_transport_config():
+    ep = await Endpoint.bind(
+        EndpointOptions(
+            preset=preset_minimal(),
+            transport_config=QuicTransportConfig(keep_alive_interval_ms=1000),
+        )
+    )
+    await ep.close()
+
+async def test_endpoint_builder_transport_config():
+    builder = EndpointBuilder()
+    builder.apply_minimal()
+    with pytest.raises(iroh.IrohError) as exc_info:
+        builder.transport_config(QuicTransportConfig(keep_alive_interval_ms=0))
+    assert exc_info.value.kind() == iroh.IrohErrorKind.INVALID_INPUT
+    builder.transport_config(QuicTransportConfig(keep_alive_interval_ms=1000))
+    ep = await builder.bind()
+    await ep.close()
 
 async def test_endpoint_require_post_quantum():
     ep = await Endpoint.bind(

@@ -317,6 +317,29 @@ final class EndpointTests: XCTestCase {
         try await ep.close()
     }
 
+    func testEndpointTransportConfig() async throws {
+        let ep = try await Endpoint.bind(
+            options: EndpointOptions(
+                preset: presetMinimal(),
+                transportConfig: QuicTransportConfig(keepAliveIntervalMs: 1000)
+            )
+        )
+        try await ep.close()
+    }
+
+    func testEndpointBuilderTransportConfig() async throws {
+        let builder = EndpointBuilder()
+        builder.applyMinimal()
+        XCTAssertThrowsError(
+            try builder.transportConfig(config: QuicTransportConfig(keepAliveIntervalMs: 0))
+        ) { error in
+            XCTAssertEqual((error as? IrohError)?.kind(), .invalidInput)
+        }
+        try builder.transportConfig(config: QuicTransportConfig(keepAliveIntervalMs: 1000))
+        let ep = try await builder.bind()
+        try await ep.close()
+    }
+
     func testEndpointRequirePostQuantum() async throws {
         let ep = try await Endpoint.bind(
             options: EndpointOptions(preset: presetMinimal(), keyExchange: .requirePostQuantum)

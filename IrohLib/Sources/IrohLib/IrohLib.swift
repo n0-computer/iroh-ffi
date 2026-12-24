@@ -2865,6 +2865,11 @@ public protocol EndpointBuilderProtocol: AnyObject, Sendable {
      */
     func secretKey(bytes: Data) throws 
     
+    /**
+     * Set the QUIC transport settings, replacing any set before.
+     */
+    func transportConfig(config: QuicTransportConfig) throws 
+    
 }
 /**
  * A mutable handle to an endpoint builder, handed to [`Preset::apply`].
@@ -3074,6 +3079,18 @@ open func secretKey(bytes: Data)throws   {try rustCallWithError(FfiConverterType
     uniffi_iroh_ffi_fn_method_endpointbuilder_secret_key(
             self.uniffiCloneHandle(),
         FfiConverterData.lower(bytes),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Set the QUIC transport settings, replacing any set before.
+     */
+open func transportConfig(config: QuicTransportConfig)throws   {try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_method_endpointbuilder_transport_config(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeQuicTransportConfig_lower(config),uniffiCallStatus
     )
 }
 }
@@ -7626,6 +7643,10 @@ public struct EndpointOptions {
      * supplied handlers.
      */
     public var protocols: [Data: ProtocolCreator]?
+    /**
+     * QUIC transport settings. Defaults to whatever the chosen [`Preset`] configures.
+     */
+    public var transportConfig: QuicTransportConfig?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7660,7 +7681,10 @@ public struct EndpointOptions {
          * Custom protocols to accept on this endpoint, keyed by ALPN. If provided,
          * an internal router is spawned to dispatch incoming connections to the
          * supplied handlers.
-         */protocols: [Data: ProtocolCreator]? = nil) {
+         */protocols: [Data: ProtocolCreator]? = nil, 
+        /**
+         * QUIC transport settings. Defaults to whatever the chosen [`Preset`] configures.
+         */transportConfig: QuicTransportConfig? = nil) {
         self.preset = preset
         self.bindAddr = bindAddr
         self.secretKey = secretKey
@@ -7669,6 +7693,7 @@ public struct EndpointOptions {
         self.minRelayProtocolVersion = minRelayProtocolVersion
         self.keyExchange = keyExchange
         self.protocols = protocols
+        self.transportConfig = transportConfig
     }
 
     
@@ -7694,7 +7719,8 @@ public struct FfiConverterTypeEndpointOptions: FfiConverterRustBuffer {
                 relayMode: FfiConverterOptionTypeRelayMode.read(from: &buf), 
                 minRelayProtocolVersion: FfiConverterOptionTypeRelayProtocolVersion.read(from: &buf), 
                 keyExchange: FfiConverterOptionTypeKeyExchange.read(from: &buf), 
-                protocols: FfiConverterOptionDictionaryDataTypeProtocolCreator.read(from: &buf)
+                protocols: FfiConverterOptionDictionaryDataTypeProtocolCreator.read(from: &buf), 
+                transportConfig: FfiConverterOptionTypeQuicTransportConfig.read(from: &buf)
         )
     }
 
@@ -7707,6 +7733,7 @@ public struct FfiConverterTypeEndpointOptions: FfiConverterRustBuffer {
         FfiConverterOptionTypeRelayProtocolVersion.write(value.minRelayProtocolVersion, into: &buf)
         FfiConverterOptionTypeKeyExchange.write(value.keyExchange, into: &buf)
         FfiConverterOptionDictionaryDataTypeProtocolCreator.write(value.protocols, into: &buf)
+        FfiConverterOptionTypeQuicTransportConfig.write(value.transportConfig, into: &buf)
     }
 }
 
@@ -7995,6 +8022,71 @@ public func FfiConverterTypePathStatsRecord_lift(_ buf: RustBuffer) throws -> Pa
 #endif
 @Sendable public func FfiConverterTypePathStatsRecord_lower(_ value: PathStatsRecord) -> RustBuffer {
     return FfiConverterTypePathStatsRecord.lower(value)
+}
+
+
+/**
+ * QUIC transport settings for every connection of an endpoint. Unset fields keep iroh's defaults.
+ */
+public struct QuicTransportConfig: Equatable, Hashable {
+    /**
+     * Period of inactivity (ms) before sending a keep-alive packet. Defaults to 5000.
+     *
+     * Must be lower than the idle timeout of both peers to be effective. Each network path also
+     * sends its own keep-alives every 5 seconds, which this does not change.
+     */
+    public var keepAliveIntervalMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Period of inactivity (ms) before sending a keep-alive packet. Defaults to 5000.
+         *
+         * Must be lower than the idle timeout of both peers to be effective. Each network path also
+         * sends its own keep-alives every 5 seconds, which this does not change.
+         */keepAliveIntervalMs: UInt64? = nil) {
+        self.keepAliveIntervalMs = keepAliveIntervalMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension QuicTransportConfig: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQuicTransportConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QuicTransportConfig {
+        return
+            try QuicTransportConfig(
+                keepAliveIntervalMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QuicTransportConfig, into buf: inout [UInt8]) {
+        FfiConverterOptionUInt64.write(value.keepAliveIntervalMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQuicTransportConfig_lift(_ buf: RustBuffer) throws -> QuicTransportConfig {
+    return try FfiConverterTypeQuicTransportConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeQuicTransportConfig_lower(_ value: QuicTransportConfig) -> RustBuffer {
+    return FfiConverterTypeQuicTransportConfig.lower(value)
 }
 
 
@@ -9510,6 +9602,30 @@ fileprivate struct FfiConverterOptionTypeRelayMode: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeQuicTransportConfig: FfiConverterRustBuffer {
+    typealias SwiftType = QuicTransportConfig?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeQuicTransportConfig.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeQuicTransportConfig.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeRelayConfig: FfiConverterRustBuffer {
     typealias SwiftType = RelayConfig?
 
@@ -10234,6 +10350,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_endpointbuilder_secret_key() != 42004) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_iroh_ffi_checksum_method_endpointbuilder_transport_config() != 22012) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_preset_apply() != 50751) {
