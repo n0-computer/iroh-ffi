@@ -5485,6 +5485,8 @@ public protocol RecvStreamProtocol: AnyObject, Sendable {
     
     /**
      * Stop the incoming stream with an error code.
+     *
+     * Does not wait for a pending read, which fails instead.
      */
     func stop(errorCode: UInt64) async throws 
     
@@ -5656,6 +5658,8 @@ open func receivedReset()async throws  -> UInt64?  {
     
     /**
      * Stop the incoming stream with an error code.
+     *
+     * Does not wait for a pending read, which fails instead.
      */
 open func stop(errorCode: UInt64)async throws   {
     return
@@ -6432,6 +6436,8 @@ public protocol SendStreamProtocol: AnyObject, Sendable {
     
     /**
      * Abort the stream with the given error code.
+     *
+     * Does not wait for a pending write, which fails instead.
      */
     func reset(errorCode: UInt64) async throws 
     
@@ -6560,6 +6566,8 @@ open func priority()async throws  -> Int32  {
     
     /**
      * Abort the stream with the given error code.
+     *
+     * Does not wait for a pending write, which fails instead.
      */
 open func reset(errorCode: UInt64)async throws   {
     return
@@ -10266,7 +10274,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_recvstream_received_reset() != 58295) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_recvstream_stop() != 14162) {
+    if (uniffi_iroh_ffi_checksum_method_recvstream_stop() != 64782) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_sendstream_finish() != 30689) {
@@ -10278,7 +10286,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_iroh_ffi_checksum_method_sendstream_priority() != 20465) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_iroh_ffi_checksum_method_sendstream_reset() != 53843) {
+    if (uniffi_iroh_ffi_checksum_method_sendstream_reset() != 13854) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_sendstream_set_priority() != 43416) {

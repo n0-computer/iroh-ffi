@@ -164,6 +164,43 @@ async def test_send_stream_stopped_does_not_block_write_all():
     await server.close()
 
 
+# Regression: stop() and reset() must not wait for I/O that waits on the peer.
+async def test_stop_and_reset_interrupt_pending_io():
+    server = await Endpoint.bind(
+        EndpointOptions(preset=preset_n0(), alpns=[ALPN], relay_mode=RelayMode.disabled())
+    )
+    server_addr = server.addr()
+
+    # Accepts the stream, then neither reads nor writes until the client ends it.
+    async def server_side():
+        incoming = await server.accept_next()
+        conn = await (await incoming.accept()).connect()
+        bi = await conn.accept_bi()
+        codes = (await bi.send().stopped(), await bi.recv().received_reset())
+        conn.close(0, b"bye")
+        return codes
+
+    server_task = asyncio.create_task(server_side())
+
+    client = await Endpoint.bind(EndpointOptions(preset=preset_n0(), relay_mode=RelayMode.disabled()))
+    conn = await client.connect(server_addr, ALPN)
+    bi = await conn.open_bi()
+    # More than the peer's receive window, so the write waits for the peer to read.
+    write = asyncio.create_task(bi.send().write_all(bytes(64 << 20)))
+    read = asyncio.create_task(bi.recv().read(64))
+    await asyncio.sleep(0.2)
+    assert not write.done() and not read.done()
+
+    await asyncio.wait_for(bi.recv().stop(7), timeout=1.0)
+    await asyncio.wait_for(bi.send().reset(8), timeout=1.0)
+    for pending in (read, write):
+        with pytest.raises(iroh.IrohError):
+            await pending
+
+    assert await server_task == (7, 8)
+    await client.close()
+    await server.close()
+
 # Regression: watch_* must not panic ("no reactor running") on the caller's thread.
 class _NoopAddrCb(iroh.AddrChangeCallback):
     async def on_change(self, addr):

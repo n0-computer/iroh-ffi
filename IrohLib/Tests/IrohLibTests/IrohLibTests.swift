@@ -273,6 +273,60 @@ final class EndpointTests: XCTestCase {
         try await server.close()
     }
 
+    // Regression: stop() and reset() must not wait for I/O that waits on the peer.
+    func testStopAndResetInterruptPendingIo() async throws {
+        let server = try await Endpoint.bind(
+            options: EndpointOptions(
+                preset: presetN0(),
+                alpns: [ALPN],
+                relayMode: RelayMode.disabled()
+            )
+        )
+        let serverAddr = server.addr()
+        // Accepts the stream, then neither reads nor writes until the client ends it.
+        let serverTask = Task {
+            let conn = try await server.acceptNext()!.accept().connect()
+            let bi = try await conn.acceptBi()
+            let codes = [try await bi.send().stopped(), try await bi.recv().receivedReset()]
+            try conn.close(errorCode: 0, reason: Data("bye".utf8))
+            return codes
+        }
+
+        let client = try await Endpoint.bind(
+            options: EndpointOptions(preset: presetN0(), relayMode: RelayMode.disabled())
+        )
+        let conn = try await client.connect(addr: serverAddr, alpn: ALPN)
+        let bi = try await conn.openBi()
+        // More than the peer's receive window, so the write waits for the peer to read.
+        let writeTask = Task { try await bi.send().writeAll(buf: Data(count: 64 << 20)) }
+        let readTask = Task { try await bi.recv().read(sizeLimit: 64) }
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        // Closing the connection ends the pending I/O, so a regression fails instead of hanging.
+        let watchdog = Task {
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+            try conn.close(errorCode: 1, reason: Data("timed out".utf8))
+        }
+        let start = Date()
+        try await bi.recv().stop(errorCode: 7)
+        try await bi.send().reset(errorCode: 8)
+        watchdog.cancel()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+        do {
+            _ = try await readTask.value
+            XCTFail("expected the pending read to fail")
+        } catch is IrohError {}
+        do {
+            try await writeTask.value
+            XCTFail("expected the pending write to fail")
+        } catch is IrohError {}
+
+        let codes = try await serverTask.value
+        XCTAssertEqual(codes, [7, 8])
+        try await client.close()
+        try await server.close()
+    }
+
     // Regression: watch_* must not panic ("no reactor running") on the caller's thread.
     func testEndpointWatchApisNoPanic() async throws {
         final class AddrCb: AddrChangeCallback {

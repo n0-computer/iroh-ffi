@@ -1,11 +1,11 @@
-use std::{collections::HashMap, fmt::Debug, str::FromStr, sync::Arc};
+use std::{collections::HashMap, fmt::Debug, future::Future, str::FromStr, sync::Arc};
 
 use iroh::{
     Watcher as _,
-    endpoint::{self, presets, presets::Preset as _},
+    endpoint::{self, ReadError, WriteError, presets, presets::Preset as _},
     protocol::AcceptError,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard, watch as watch_channel};
 
 use crate::{
     AddrChangeCallback, CallbackError, Connecting, EndpointAddr, EndpointId, HomeRelayCallback,
@@ -862,13 +862,67 @@ impl BiStream {
     }
 }
 
+/// One half of a stream, shared by I/O that can wait on the peer and by `stop`/`reset`, which
+/// must not wait behind it.
+struct StreamHalf<S> {
+    stream: Arc<Mutex<S>>,
+    /// How many `stop`/`reset` calls want the lock.
+    interrupts: Arc<watch_channel::Sender<usize>>,
+}
+
+impl<S> Clone for StreamHalf<S> {
+    fn clone(&self) -> Self {
+        Self {
+            stream: self.stream.clone(),
+            interrupts: self.interrupts.clone(),
+        }
+    }
+}
+
+impl<S> StreamHalf<S> {
+    fn new(stream: S) -> Self {
+        Self {
+            stream: Arc::new(Mutex::new(stream)),
+            interrupts: Arc::new(watch_channel::Sender::new(0)),
+        }
+    }
+
+    async fn lock(&self) -> MutexGuard<'_, S> {
+        self.stream.lock().await
+    }
+
+    /// Runs `io`, which locks the stream itself. Drops it and returns `None` if `stop` or `reset`
+    /// needs the lock.
+    async fn interruptible<T>(&self, io: impl Future<Output = T>) -> Option<T> {
+        let mut interrupts = self.interrupts.subscribe();
+        tokio::select! {
+            biased;
+            _ = interrupts.wait_for(|waiting| *waiting > 0) => None,
+            res = io => Some(res),
+        }
+    }
+
+    /// Locks the stream, interrupting any I/O that holds the lock or waits for it.
+    async fn interrupt(&self) -> MutexGuard<'_, S> {
+        struct Waiting<'a>(&'a watch_channel::Sender<usize>);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.send_modify(|waiting| *waiting -= 1);
+            }
+        }
+        self.interrupts.send_modify(|waiting| *waiting += 1);
+        let _waiting = Waiting(&self.interrupts);
+        self.stream.lock().await
+    }
+}
+
 /// The outgoing half of a QUIC stream.
 #[derive(Clone, uniffi::Object)]
-pub struct SendStream(Arc<Mutex<endpoint::SendStream>>);
+pub struct SendStream(StreamHalf<endpoint::SendStream>);
 
 impl SendStream {
     fn new(s: endpoint::SendStream) -> Self {
-        SendStream(Arc::new(Mutex::new(s)))
+        SendStream(StreamHalf::new(s))
     }
 }
 
@@ -877,16 +931,21 @@ impl SendStream {
     /// Write some bytes, returning the number actually written.
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn write(&self, buf: Vec<u8>) -> Result<u64, IrohError> {
-        let mut s = self.0.lock().await;
-        let written = s.write(&buf).await?;
+        let written = self
+            .0
+            .interruptible(async { self.0.lock().await.write(&buf).await })
+            .await
+            .unwrap_or(Err(WriteError::ClosedStream))?;
         Ok(written as _)
     }
 
     /// Write all bytes, looping as needed.
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn write_all(&self, buf: Vec<u8>) -> Result<(), IrohError> {
-        let mut s = self.0.lock().await;
-        s.write_all(&buf).await?;
+        self.0
+            .interruptible(async { self.0.lock().await.write_all(&buf).await })
+            .await
+            .unwrap_or(Err(WriteError::ClosedStream))?;
         Ok(())
     }
 
@@ -899,10 +958,12 @@ impl SendStream {
     }
 
     /// Abort the stream with the given error code.
+    ///
+    /// Does not wait for a pending write, which fails instead.
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn reset(&self, error_code: u64) -> Result<(), IrohError> {
         let error_code = endpoint::VarInt::from_u64(error_code)?;
-        let mut s = self.0.lock().await;
+        let mut s = self.0.interrupt().await;
         s.reset(error_code)?;
         Ok(())
     }
@@ -941,11 +1002,11 @@ impl SendStream {
 
 /// The incoming half of a QUIC stream.
 #[derive(Clone, uniffi::Object)]
-pub struct RecvStream(Arc<Mutex<endpoint::RecvStream>>);
+pub struct RecvStream(StreamHalf<endpoint::RecvStream>);
 
 impl RecvStream {
     fn new(s: endpoint::RecvStream) -> Self {
-        RecvStream(Arc::new(Mutex::new(s)))
+        RecvStream(StreamHalf::new(s))
     }
 }
 
@@ -955,8 +1016,11 @@ impl RecvStream {
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn read(&self, size_limit: u32) -> Result<Vec<u8>, IrohError> {
         let mut buf = vec![0u8; size_limit as _];
-        let mut r = self.0.lock().await;
-        let res = r.read(&mut buf).await?;
+        let res = self
+            .0
+            .interruptible(async { self.0.lock().await.read(&mut buf).await })
+            .await
+            .unwrap_or(Err(ReadError::ClosedStream))?;
         let len = res.unwrap_or(0);
         buf.truncate(len);
         Ok(buf)
@@ -966,16 +1030,21 @@ impl RecvStream {
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn read_exact(&self, size: u32) -> Result<Vec<u8>, IrohError> {
         let mut buf = vec![0u8; size as _];
-        let mut r = self.0.lock().await;
-        r.read_exact(&mut buf).await?;
+        self.0
+            .interruptible(async { self.0.lock().await.read_exact(&mut buf).await })
+            .await
+            .unwrap_or(Err(ReadError::ClosedStream.into()))?;
         Ok(buf)
     }
 
     /// Read until end-of-stream, with `size_limit` as a maximum.
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn read_to_end(&self, size_limit: u32) -> Result<Vec<u8>, IrohError> {
-        let mut r = self.0.lock().await;
-        let res = r.read_to_end(size_limit as _).await?;
+        let res = self
+            .0
+            .interruptible(async { self.0.lock().await.read_to_end(size_limit as _).await })
+            .await
+            .unwrap_or(Err(ReadError::ClosedStream.into()))?;
         Ok(res)
     }
 
@@ -993,18 +1062,24 @@ impl RecvStream {
     }
 
     /// Stop the incoming stream with an error code.
+    ///
+    /// Does not wait for a pending read, which fails instead.
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn stop(&self, error_code: u64) -> Result<(), IrohError> {
         let error_code = endpoint::VarInt::from_u64(error_code)?;
-        let mut r = self.0.lock().await;
+        let mut r = self.0.interrupt().await;
         r.stop(error_code)?;
         Ok(())
     }
 
     #[uniffi::method(async_runtime = "tokio")]
     pub async fn received_reset(&self) -> Result<Option<u64>, IrohError> {
-        let mut r = self.0.lock().await;
-        let code = r.received_reset().await?;
+        // iroh yields `None` once the stream is stopped.
+        let code = self
+            .0
+            .interruptible(async { self.0.lock().await.received_reset().await })
+            .await
+            .unwrap_or(Ok(None))?;
         Ok(code.map(|c| c.into_inner()))
     }
 }
@@ -1201,6 +1276,69 @@ mod tests {
         let parsed = crate::EndpointTicket::from_string(s.clone()).unwrap();
         assert_eq!(parsed.endpoint_addr().id().to_string(), ep.id().to_string());
         ep.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_stop_and_reset_interrupt_pending_io() {
+        const TEST_ALPN: &[u8] = b"iroh-ffi/test/0";
+        let server = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            alpns: Some(vec![TEST_ALPN.to_vec()]),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let server_addr = server.addr();
+
+        // Accepts the stream, then neither reads nor writes until the client ends it.
+        let server_ep = server.clone();
+        let server_task = tokio::spawn(async move {
+            let incoming = server_ep.accept_next().await.unwrap();
+            let conn = incoming.accept().await.unwrap().connect().await.unwrap();
+            let bi = conn.accept_bi().await.unwrap();
+            let stopped = bi.send().stopped().await.unwrap();
+            let reset = bi.recv().received_reset().await.unwrap();
+            conn.close(0, b"bye".to_vec()).unwrap();
+            (stopped, reset)
+        });
+
+        let client = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let conn = client
+            .connect(&server_addr, TEST_ALPN.to_vec())
+            .await
+            .unwrap();
+        let bi = conn.open_bi().await.unwrap();
+
+        // More than the peer's receive window, so the write waits for the peer to read.
+        let send = bi.send();
+        let write = tokio::spawn(async move { send.write_all(vec![0; 64 << 20]).await });
+        let recv = bi.recv();
+        let read = tokio::spawn(async move { recv.read_to_end(64).await });
+        let recv = bi.recv();
+        let received_reset = tokio::spawn(async move { recv.received_reset().await });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!write.is_finished() && !read.is_finished() && !received_reset.is_finished());
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            bi.recv().stop(7).await.unwrap();
+            bi.send().reset(8).await.unwrap();
+        })
+        .await
+        .expect("stop and reset must not wait for pending I/O");
+        assert!(read.await.unwrap().is_err());
+        assert!(write.await.unwrap().is_err());
+        assert_eq!(received_reset.await.unwrap().unwrap(), None);
+
+        assert_eq!(server_task.await.unwrap(), (Some(7), Some(8)));
+        client.close().await.unwrap();
+        server.close().await.unwrap();
     }
 
     #[tokio::test]

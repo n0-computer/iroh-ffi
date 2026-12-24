@@ -1,9 +1,9 @@
 use std::{str::FromStr, sync::Arc};
 
-use iroh::endpoint::{self, presets, presets::Preset as _};
+use iroh::endpoint::{self, ReadError, WriteError, presets, presets::Preset as _};
 use napi::{bindgen_prelude::*, threadsafe_function::ThreadsafeFunction};
 use napi_derive::napi;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard, watch as watch_channel};
 
 use crate::{
     EndpointAddr, RelayMode, RelayProtocolVersion, RelayStatus, SecretKey, WatchHandle, path, watch,
@@ -957,14 +957,68 @@ impl BiStream {
     }
 }
 
+/// One half of a stream, shared by I/O that can wait on the peer and by `stop`/`reset`, which
+/// must not wait behind it.
+struct StreamHalf<S> {
+    stream: Arc<Mutex<S>>,
+    /// How many `stop`/`reset` calls want the lock.
+    interrupts: Arc<watch_channel::Sender<usize>>,
+}
+
+impl<S> Clone for StreamHalf<S> {
+    fn clone(&self) -> Self {
+        Self {
+            stream: self.stream.clone(),
+            interrupts: self.interrupts.clone(),
+        }
+    }
+}
+
+impl<S> StreamHalf<S> {
+    fn new(stream: S) -> Self {
+        Self {
+            stream: Arc::new(Mutex::new(stream)),
+            interrupts: Arc::new(watch_channel::Sender::new(0)),
+        }
+    }
+
+    async fn lock(&self) -> MutexGuard<'_, S> {
+        self.stream.lock().await
+    }
+
+    /// Runs `io`, which locks the stream itself. Drops it and returns `None` if `stop` or `reset`
+    /// needs the lock.
+    async fn interruptible<T>(&self, io: impl Future<Output = T>) -> Option<T> {
+        let mut interrupts = self.interrupts.subscribe();
+        tokio::select! {
+            biased;
+            _ = interrupts.wait_for(|waiting| *waiting > 0) => None,
+            res = io => Some(res),
+        }
+    }
+
+    /// Locks the stream, interrupting any I/O that holds the lock or waits for it.
+    async fn interrupt(&self) -> MutexGuard<'_, S> {
+        struct Waiting<'a>(&'a watch_channel::Sender<usize>);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.send_modify(|waiting| *waiting -= 1);
+            }
+        }
+        self.interrupts.send_modify(|waiting| *waiting += 1);
+        let _waiting = Waiting(&self.interrupts);
+        self.stream.lock().await
+    }
+}
+
 /// The outgoing half of a QUIC stream.
 #[derive(Clone)]
 #[napi]
-pub struct SendStream(Arc<Mutex<endpoint::SendStream>>);
+pub struct SendStream(StreamHalf<endpoint::SendStream>);
 
 impl SendStream {
     fn new(s: endpoint::SendStream) -> Self {
-        SendStream(Arc::new(Mutex::new(s)))
+        SendStream(StreamHalf::new(s))
     }
 }
 
@@ -972,16 +1026,21 @@ impl SendStream {
 impl SendStream {
     #[napi]
     pub async fn write(&self, buf: Uint8Array) -> Result<i64> {
-        let mut s = self.0.lock().await;
-        let n = s.write(&buf).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let n = self
+            .0
+            .interruptible(async { self.0.lock().await.write(&buf).await })
+            .await
+            .unwrap_or(Err(WriteError::ClosedStream))
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(n as i64)
     }
 
     #[napi]
     pub async fn write_all(&self, buf: Uint8Array) -> Result<()> {
-        let mut s = self.0.lock().await;
-        s.write_all(&buf)
+        self.0
+            .interruptible(async { self.0.lock().await.write_all(&buf).await })
             .await
+            .unwrap_or(Err(WriteError::ClosedStream))
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(())
     }
@@ -993,11 +1052,14 @@ impl SendStream {
         Ok(())
     }
 
+    /// Abort the stream with the given error code.
+    ///
+    /// Does not wait for a pending write, which rejects instead.
     #[napi]
     pub async fn reset(&self, error_code: BigInt) -> Result<()> {
         let code =
             endpoint::VarInt::from_u64(error_code.get_u64().1).map_err(anyhow::Error::from)?;
-        let mut s = self.0.lock().await;
+        let mut s = self.0.interrupt().await;
         s.reset(code).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(())
     }
@@ -1035,11 +1097,11 @@ impl SendStream {
 /// The incoming half of a QUIC stream.
 #[derive(Clone)]
 #[napi]
-pub struct RecvStream(Arc<Mutex<endpoint::RecvStream>>);
+pub struct RecvStream(StreamHalf<endpoint::RecvStream>);
 
 impl RecvStream {
     fn new(s: endpoint::RecvStream) -> Self {
-        RecvStream(Arc::new(Mutex::new(s)))
+        RecvStream(StreamHalf::new(s))
     }
 }
 
@@ -1048,10 +1110,11 @@ impl RecvStream {
     #[napi]
     pub async fn read(&self, size_limit: u32) -> Result<Uint8Array> {
         let mut buf = vec![0u8; size_limit as usize];
-        let mut r = self.0.lock().await;
-        let res = r
-            .read(&mut buf)
+        let res = self
+            .0
+            .interruptible(async { self.0.lock().await.read(&mut buf).await })
             .await
+            .unwrap_or(Err(ReadError::ClosedStream))
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let len = res.unwrap_or(0);
         buf.truncate(len);
@@ -1061,19 +1124,21 @@ impl RecvStream {
     #[napi]
     pub async fn read_exact(&self, size: u32) -> Result<Uint8Array> {
         let mut buf = vec![0u8; size as usize];
-        let mut r = self.0.lock().await;
-        r.read_exact(&mut buf)
+        self.0
+            .interruptible(async { self.0.lock().await.read_exact(&mut buf).await })
             .await
+            .unwrap_or(Err(ReadError::ClosedStream.into()))
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(buf.into())
     }
 
     #[napi]
     pub async fn read_to_end(&self, size_limit: u32) -> Result<Uint8Array> {
-        let mut r = self.0.lock().await;
-        let res = r
-            .read_to_end(size_limit as usize)
+        let res = self
+            .0
+            .interruptible(async { self.0.lock().await.read_to_end(size_limit as usize).await })
             .await
+            .unwrap_or(Err(ReadError::ClosedStream.into()))
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(res.into())
     }
@@ -1089,21 +1154,26 @@ impl RecvStream {
         Ok(r.bytes_read().map_err(|e| anyhow::anyhow!("{e:?}"))? as i64)
     }
 
+    /// Stop the incoming stream with an error code.
+    ///
+    /// Does not wait for a pending read, which rejects instead.
     #[napi]
     pub async fn stop(&self, error_code: BigInt) -> Result<()> {
         let code =
             endpoint::VarInt::from_u64(error_code.get_u64().1).map_err(anyhow::Error::from)?;
-        let mut r = self.0.lock().await;
+        let mut r = self.0.interrupt().await;
         r.stop(code).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(())
     }
 
     #[napi]
     pub async fn received_reset(&self) -> Result<Option<i64>> {
-        let mut r = self.0.lock().await;
-        let code = r
-            .received_reset()
+        // iroh yields `None` once the stream is stopped.
+        let code = self
+            .0
+            .interruptible(async { self.0.lock().await.received_reset().await })
             .await
+            .unwrap_or(Ok(None))
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         Ok(code.map(|c| c.into_inner() as i64))
     }

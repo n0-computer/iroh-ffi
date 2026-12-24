@@ -1,6 +1,7 @@
 package computer.iroh
 
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -154,6 +155,48 @@ class EndpointTest {
         stoppedJob.await()
         conn.close(0, "bye".toByteArray())
         serverJob.await()
+        client.shutdown()
+        server.shutdown()
+    }
+
+    // Regression: stop() and reset() must not wait for I/O that waits on the peer.
+    @Test fun stopAndResetInterruptPendingIo() = runBlocking {
+        val server = Endpoint.bind(
+            EndpointOptions(
+                preset = presetN0(),
+                alpns = listOf(ALPN),
+                relayMode = RelayMode.disabled(),
+            ),
+        )
+        val serverAddr = server.addr()
+        // Accepts the stream, then neither reads nor writes until the client ends it.
+        val serverJob = async {
+            val conn = server.acceptNext()!!.accept().connect()
+            val bi = conn.acceptBi()
+            val codes = bi.send().stopped() to bi.recv().receivedReset()
+            conn.close(0, "bye".toByteArray())
+            codes
+        }
+
+        val client = Endpoint.bind(
+            EndpointOptions(preset = presetN0(), relayMode = RelayMode.disabled()),
+        )
+        val conn = client.connect(serverAddr, ALPN)
+        val bi = conn.openBi()
+        // More than the peer's receive window, so the write waits for the peer to read.
+        val write = async { runCatching { bi.send().writeAll(ByteArray(64 shl 20)) } }
+        val read = async { runCatching { bi.recv().read(64u) } }
+        delay(200)
+        assertTrue(write.isActive && read.isActive)
+
+        withTimeout(1_000L) {
+            bi.recv().stop(7uL)
+            bi.send().reset(8uL)
+        }
+        assertTrue(read.await().exceptionOrNull() is IrohException)
+        assertTrue(write.await().exceptionOrNull() is IrohException)
+
+        assert(serverJob.await() == (7uL to 8uL))
         client.shutdown()
         server.shutdown()
     }
