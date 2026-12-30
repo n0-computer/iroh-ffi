@@ -228,6 +228,11 @@ export declare class RecvStream {
   readToEnd(sizeLimit: number): Promise<Uint8Array>
   id(): Promise<string>
   bytesRead(): Promise<number>
+  /**
+   * Stop the incoming stream with an error code.
+   *
+   * Does not wait for a pending read, which rejects instead.
+   */
   stop(errorCode: bigint): Promise<void>
   receivedReset(): Promise<number | null>
 }
@@ -299,6 +304,11 @@ export declare class SendStream {
   write(buf: Uint8Array): Promise<number>
   writeAll(buf: Uint8Array): Promise<void>
   finish(): Promise<void>
+  /**
+   * Abort the stream with the given error code.
+   *
+   * Does not wait for a pending write, which rejects instead.
+   */
   reset(errorCode: bigint): Promise<void>
   setPriority(p: number): Promise<void>
   priority(): Promise<number>

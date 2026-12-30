@@ -164,6 +164,44 @@ suite('endpoint', () => {
     await server.close()
   })
 
+  // Regression: stop() and reset() must not wait for I/O that waits on the peer.
+  test('stop() and reset() interrupt a pending read and write', async () => {
+    const server = await bindServer()
+    const serverAddr = server.addr()
+    // Accepts the stream, then neither reads nor writes until the client ends it.
+    const serverTask = (async () => {
+      const incoming = await server.acceptNext()
+      const conn = await (await incoming.accept()).connect()
+      const bi = await conn.acceptBi()
+      const codes = [await bi.send.stopped(), await bi.recv.receivedReset()]
+      conn.close(0n, Buffer.from('bye'))
+      return codes
+    })()
+
+    const client = await bindClient()
+    const conn = await client.connect(serverAddr, ALPN)
+    const bi = await conn.openBi()
+    // More than the peer's receive window, so the write waits for the peer to read.
+    const write = assert.rejects(bi.send.writeAll(new Uint8Array(64 << 20)), /ClosedStream/)
+    const read = assert.rejects(bi.recv.read(64), /ClosedStream/)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+
+    // Closing the connection ends the pending I/O, so a regression fails instead of hanging.
+    const watchdog = setTimeout(() => conn.close(1n, Buffer.from('timed out')), 5000)
+    const t0 = Date.now()
+    await bi.recv.stop(7n)
+    await bi.send.reset(8n)
+    const elapsed = Date.now() - t0
+    clearTimeout(watchdog)
+    assert.ok(elapsed < 1000, `stop and reset took ${elapsed}ms — likely blocked behind pending I/O`)
+    await read
+    await write
+
+    assert.deepEqual(await serverTask, [7, 8])
+    await client.close()
+    await server.close()
+  })
+
   // Regression: watch* must not panic ("no reactor running") on the napi thread.
   test('endpoint watch* registers and stops without panic', async () => {
     const ep = await bindMinimal()
