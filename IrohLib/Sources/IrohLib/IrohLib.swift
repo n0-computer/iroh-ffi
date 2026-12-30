@@ -1393,6 +1393,14 @@ public protocol ConnectionProtocol: AnyObject, Sendable {
     func alpn()  -> Data
     
     /**
+     * The error code and reason the peer closed this connection with.
+     *
+     * None while the connection is open, or if it ended any other way: closed locally, timed out
+     * or failed.
+     */
+    func applicationClose()  -> ApplicationClose?
+    
+    /**
      * Close the connection immediately with the given application error code.
      *
      * Signed for Kotlin/Swift ergonomics; negative values are rejected.
@@ -1605,6 +1613,21 @@ open func alpn() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_alpn(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The error code and reason the peer closed this connection with.
+     *
+     * None while the connection is open, or if it ended any other way: closed locally, timed out
+     * or failed.
+     */
+open func applicationClose() -> ApplicationClose?  {
+    return try!  FfiConverterOptionTypeApplicationClose.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_method_connection_application_close(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -7271,6 +7294,75 @@ public func FfiConverterTypeWatchHandle_lift(_ handle: UInt64) throws -> WatchHa
 
 
 /**
+ * What a peer passed to [`Connection::close`].
+ */
+public struct ApplicationClose: Equatable, Hashable {
+    /**
+     * The application error code.
+     */
+    public var errorCode: Int64
+    /**
+     * The reason. QUIC truncates it to fit one packet.
+     */
+    public var reason: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The application error code.
+         */errorCode: Int64, 
+        /**
+         * The reason. QUIC truncates it to fit one packet.
+         */reason: Data) {
+        self.errorCode = errorCode
+        self.reason = reason
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ApplicationClose: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeApplicationClose: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ApplicationClose {
+        return
+            try ApplicationClose(
+                errorCode: FfiConverterInt64.read(from: &buf), 
+                reason: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ApplicationClose, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.errorCode, into: &buf)
+        FfiConverterData.write(value.reason, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeApplicationClose_lift(_ buf: RustBuffer) throws -> ApplicationClose {
+    return try FfiConverterTypeApplicationClose.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeApplicationClose_lower(_ value: ApplicationClose) -> RustBuffer {
+    return FfiConverterTypeApplicationClose.lower(value)
+}
+
+
+/**
  * Flat snapshot of the headline numbers from `noq::ConnectionStats`.
  *
  * Counters are `i64` (not `u64`) so Kotlin sees `Long`, not `ULong`.
@@ -9510,6 +9602,30 @@ fileprivate struct FfiConverterOptionTypeRelayMode: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeApplicationClose: FfiConverterRustBuffer {
+    typealias SwiftType = ApplicationClose?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeApplicationClose.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeApplicationClose.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeRelayConfig: FfiConverterRustBuffer {
     typealias SwiftType = RelayConfig?
 
@@ -10078,6 +10194,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_connection_alpn() != 31323) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_iroh_ffi_checksum_method_connection_application_close() != 49972) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_connection_close() != 52922) {

@@ -264,6 +264,27 @@ async def test_uni_stream():
     await server.close()
 
 
+async def test_application_close():
+    server = await Endpoint.bind(
+        EndpointOptions(preset=preset_n0(), alpns=[ALPN], relay_mode=RelayMode.disabled())
+    )
+    client = await Endpoint.bind(EndpointOptions(preset=preset_n0(), relay_mode=RelayMode.disabled()))
+    server_addr = server.addr()
+
+    async def accept():
+        return await (await (await server.accept_next()).accept()).connect()
+
+    conn, server_conn = await asyncio.gather(client.connect(server_addr, ALPN), accept())
+    assert server_conn.application_close() is None
+
+    conn.close(42, b"bye")
+    assert conn.application_close() is None
+    await server_conn.closed()
+    assert server_conn.application_close() == iroh.ApplicationClose(error_code=42, reason=b"bye")
+
+    await client.close()
+    await server.close()
+
 async def test_endpoint_min_relay_protocol_version():
     ep = await Endpoint.bind(
         EndpointOptions(preset=preset_minimal(), min_relay_protocol_version=RelayProtocolVersion.V3)
