@@ -230,6 +230,55 @@ final class EndpointTests: XCTestCase {
         try await server.close()
     }
 
+    func testExportKeyingMaterial() async throws {
+        let server = try await Endpoint.bind(
+            options: EndpointOptions(
+                preset: presetN0(),
+                alpns: [ALPN],
+                relayMode: RelayMode.disabled()
+            )
+        )
+        let client = try await Endpoint.bind(
+            options: EndpointOptions(preset: presetN0(), relayMode: RelayMode.disabled())
+        )
+        let serverAddr = server.addr()
+        let label = Data("label".utf8)
+        let context = Data("context".utf8)
+
+        var exported: [Data] = []
+        for _ in 0..<2 {
+            let accepted = Task { try await server.acceptNext()!.accept().connect() }
+            let conn = try await client.connect(addr: serverAddr, alpn: ALPN)
+            let serverConn = try await accepted.value
+            let material = try conn.exportKeyingMaterial(length: 32, label: label, context: context)
+            XCTAssertEqual(material.count, 32)
+            XCTAssertEqual(
+                material,
+                try serverConn.exportKeyingMaterial(length: 32, label: label, context: context)
+            )
+            XCTAssertNotEqual(
+                material,
+                try conn.exportKeyingMaterial(length: 32, label: Data("other label".utf8), context: context)
+            )
+            XCTAssertNotEqual(
+                material,
+                try conn.exportKeyingMaterial(length: 32, label: label, context: Data("other context".utf8))
+            )
+            for length in [0, UInt32.max] {
+                XCTAssertThrowsError(
+                    try conn.exportKeyingMaterial(length: length, label: label, context: context)
+                ) { error in
+                    XCTAssertEqual((error as? IrohError)?.kind(), .invalidInput)
+                }
+            }
+            exported.append(material)
+        }
+        XCTAssertNotEqual(exported[0], exported[1])
+
+        try await client.close()
+        try await server.close()
+    }
+
     // Regression: stopped() must not hold the stream lock across its await.
     func testSendStreamStoppedDoesNotBlockWriteAll() async throws {
         let server = try await Endpoint.bind(

@@ -1415,6 +1415,17 @@ public protocol ConnectionProtocol: AnyObject, Sendable {
     func datagramSendBufferSpace()  -> UInt64
     
     /**
+     * Derives `length` bytes of keying material from this connection's TLS session (RFC 5705).
+     *
+     * Both peers calling this with the same arguments get the same bytes, which are unique to this
+     * connection: a signature over them proves the signer is on this connection and cannot be
+     * relayed into another one. Use at least 32 bytes for that.
+     *
+     * Errors if `length` is 0 or more than the TLS session can derive.
+     */
+    func exportKeyingMaterial(length: UInt32, label: Data, context: Data) throws  -> Data
+    
+    /**
      * Maximum size of a datagram that can currently be sent.
      */
     func maxDatagramSize()  -> UInt64?
@@ -1665,6 +1676,27 @@ open func datagramSendBufferSpace() -> UInt64  {
         uniffiCallStatus in
     uniffi_iroh_ffi_fn_method_connection_datagram_send_buffer_space(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Derives `length` bytes of keying material from this connection's TLS session (RFC 5705).
+     *
+     * Both peers calling this with the same arguments get the same bytes, which are unique to this
+     * connection: a signature over them proves the signer is on this connection and cannot be
+     * relayed into another one. Use at least 32 bytes for that.
+     *
+     * Errors if `length` is 0 or more than the TLS session can derive.
+     */
+open func exportKeyingMaterial(length: UInt32, label: Data, context: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeIrohError__as_error_lift) {
+        uniffiCallStatus in
+    uniffi_iroh_ffi_fn_method_connection_export_keying_material(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(length),
+        FfiConverterData.lower(label),
+        FfiConverterData.lower(context),uniffiCallStatus
     )
 })
 }
@@ -10090,6 +10122,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_connection_datagram_send_buffer_space() != 40845) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_iroh_ffi_checksum_method_connection_export_keying_material() != 45919) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_iroh_ffi_checksum_method_connection_max_datagram_size() != 46953) {
