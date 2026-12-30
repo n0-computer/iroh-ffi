@@ -50,6 +50,34 @@ impl KeyExchange {
     }
 }
 
+/// QUIC transport settings for every connection of an endpoint. Unset fields keep iroh's defaults.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct QuicTransportConfig {
+    /// Period of inactivity (ms) before sending a keep-alive packet. Defaults to 5000.
+    ///
+    /// Must be lower than the idle timeout of both peers to be effective. Each network path also
+    /// sends its own keep-alives every 5 seconds, which this does not change.
+    #[uniffi(default = None)]
+    pub keep_alive_interval_ms: Option<u64>,
+}
+
+impl TryFrom<QuicTransportConfig> for endpoint::QuicTransportConfig {
+    type Error = IrohError;
+
+    fn try_from(config: QuicTransportConfig) -> Result<Self, IrohError> {
+        let mut builder = endpoint::QuicTransportConfig::builder();
+        if let Some(ms) = config.keep_alive_interval_ms {
+            if ms == 0 {
+                return Err(IrohError::invalid_input(
+                    "keep_alive_interval_ms must be greater than 0",
+                ));
+            }
+            builder = builder.keep_alive_interval(std::time::Duration::from_millis(ms));
+        }
+        Ok(builder.build())
+    }
+}
+
 /// A mutable handle to an endpoint builder, handed to [`Preset::apply`].
 ///
 /// Mirrors the chainable surface of `iroh::endpoint::Builder` that a preset
@@ -191,6 +219,13 @@ impl EndpointBuilder {
         *self.key_exchange.lock().unwrap() = key_exchange;
     }
 
+    /// Set the QUIC transport settings, replacing any set before.
+    pub fn transport_config(&self, config: QuicTransportConfig) -> Result<(), IrohError> {
+        let config = config.try_into()?;
+        self.map(|b| b.transport_config(config));
+        Ok(())
+    }
+
     /// Set the address the endpoint binds to (`host:port`).
     pub fn bind_addr(&self, addr: String) -> Result<(), IrohError> {
         let socket = std::net::SocketAddr::from_str(&addr).map_err(anyhow::Error::from)?;
@@ -302,6 +337,9 @@ pub struct EndpointOptions {
     /// supplied handlers.
     #[uniffi(default = None)]
     pub protocols: Option<HashMap<Vec<u8>, Arc<dyn ProtocolCreator>>>,
+    /// QUIC transport settings. Defaults to whatever the chosen [`Preset`] configures.
+    #[uniffi(default = None)]
+    pub transport_config: Option<QuicTransportConfig>,
 }
 
 #[uniffi::export(with_foreign)]
@@ -423,6 +461,9 @@ impl Endpoint {
         }
         if let Some(key_exchange) = options.key_exchange {
             wrapper.key_exchange(key_exchange);
+        }
+        if let Some(config) = options.transport_config {
+            wrapper.transport_config(config)?;
         }
 
         let builder = wrapper.take_with_key_exchange()?;
@@ -1071,6 +1112,67 @@ mod tests {
         let ep = builder.bind().await.unwrap();
         assert!(!ep.bound_sockets().is_empty());
         ep.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_transport_config_keep_alive_interval() {
+        const TEST_ALPN: &[u8] = b"iroh-ffi/test/0";
+        let server = Endpoint::bind(EndpointOptions {
+            preset: Some(crate::preset_n0()),
+            alpns: Some(vec![TEST_ALPN.to_vec()]),
+            relay_mode: Some(Arc::new(RelayMode::disabled())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let server_addr = server.addr();
+        let server_ep = server.clone();
+        let server_task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let incoming = server_ep.accept_next().await.unwrap();
+                let conn = incoming.accept().await.unwrap().connect().await.unwrap();
+                conn.closed().await;
+            }
+        });
+
+        // Datagrams sent in one second by a connection the application leaves idle.
+        let mut sent = Vec::new();
+        for keep_alive_interval_ms in [None, Some(10)] {
+            let client = Endpoint::bind(EndpointOptions {
+                preset: Some(crate::preset_n0()),
+                relay_mode: Some(Arc::new(RelayMode::disabled())),
+                transport_config: Some(QuicTransportConfig {
+                    keep_alive_interval_ms,
+                }),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let conn = client
+                .connect(&server_addr, TEST_ALPN.to_vec())
+                .await
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let before = conn.stats().udp_tx_datagrams;
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            sent.push(conn.stats().udp_tx_datagrams - before);
+            conn.close(0, b"bye".to_vec()).unwrap();
+            client.close().await.unwrap();
+        }
+        assert!(sent[0] < 10 && sent[1] >= 10, "{sent:?}");
+
+        server_task.await.unwrap();
+        server.close().await.unwrap();
+    }
+
+    #[test]
+    fn test_transport_config_rejects_zero_keep_alive_interval() {
+        let err = EndpointBuilder::new()
+            .transport_config(QuicTransportConfig {
+                keep_alive_interval_ms: Some(0),
+            })
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::IrohErrorKind::InvalidInput);
     }
 
     #[tokio::test]

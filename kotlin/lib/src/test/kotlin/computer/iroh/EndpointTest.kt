@@ -199,6 +199,28 @@ class EndpointTest {
         ep.shutdown()
     }
 
+    @Test fun endpointTransportConfig() = runBlocking {
+        val ep = Endpoint.bind(
+            EndpointOptions(
+                preset = presetMinimal(),
+                transportConfig = QuicTransportConfig(keepAliveIntervalMs = 1000uL),
+            ),
+        )
+        ep.shutdown()
+    }
+
+    @Test fun endpointBuilderTransportConfig() = runBlocking {
+        val builder = EndpointBuilder()
+        builder.applyMinimal()
+        val err = assertFailsWith<IrohException> {
+            builder.transportConfig(QuicTransportConfig(keepAliveIntervalMs = 0uL))
+        }
+        assert(err.kind() == IrohErrorKind.INVALID_INPUT)
+        builder.transportConfig(QuicTransportConfig(keepAliveIntervalMs = 1000uL))
+        val ep = builder.bind()
+        ep.shutdown()
+    }
+
     @Test fun endpointRequirePostQuantum() = runBlocking {
         val ep = Endpoint.bind(
             EndpointOptions(preset = presetMinimal(), keyExchange = KeyExchange.REQUIRE_POST_QUANTUM),

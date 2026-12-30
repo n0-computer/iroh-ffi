@@ -201,6 +201,44 @@ suite('endpoint', () => {
     await ep.close()
   })
 
+  test('transportConfig sets the keep-alive interval', async () => {
+    const server = await bindServer()
+    const serverAddr = server.addr()
+    const serverTask = (async () => {
+      const incoming = await server.acceptNext()
+      const conn = await (await incoming.accept()).connect()
+      await conn.closed()
+    })()
+
+    const b = Endpoint.builder()
+    b.applyN0()
+    b.relayMode(RelayMode.disabled())
+    b.transportConfig({ keepAliveIntervalMs: 10 })
+    const client = await b.bind()
+    const conn = await client.connect(serverAddr, ALPN)
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const before = conn.stats().udpTxDatagrams
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const sent = conn.stats().udpTxDatagrams - before
+    assert.ok(sent >= 10, `an idle connection sent ${sent} datagrams`)
+
+    conn.close(0n, Buffer.from('bye'))
+    await serverTask
+    await client.close()
+    await server.close()
+  })
+
+  test('transportConfig rejects a zero or negative keep-alive interval', () => {
+    for (const keepAliveIntervalMs of [0, -1]) {
+      assert.throws(() => Endpoint.builder().transportConfig({ keepAliveIntervalMs }), /greater than 0/)
+    }
+  })
+
+  test('Endpoint.bind takes the transport config option', async () => {
+    const ep = await Endpoint.bind({ transportConfig: { keepAliveIntervalMs: 1000 } }, RelayMode.disabled())
+    await ep.close()
+  })
+
   test('networkChange resolves on a bound endpoint', async () => {
     const ep = await bindMinimal()
     await ep.networkChange()

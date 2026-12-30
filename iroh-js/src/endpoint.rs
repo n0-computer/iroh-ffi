@@ -47,6 +47,33 @@ impl KeyExchange {
     }
 }
 
+/// QUIC transport settings for every connection of an endpoint. Unset fields keep iroh's defaults.
+#[derive(Debug, Clone, Default)]
+#[napi(object)]
+pub struct QuicTransportConfig {
+    /// Period of inactivity (ms) before sending a keep-alive packet. Defaults to 5000.
+    ///
+    /// Must be lower than the idle timeout of both peers to be effective. Each network path also
+    /// sends its own keep-alives every 5 seconds, which this does not change.
+    pub keep_alive_interval_ms: Option<i64>,
+}
+
+impl TryFrom<QuicTransportConfig> for endpoint::QuicTransportConfig {
+    type Error = anyhow::Error;
+
+    fn try_from(config: QuicTransportConfig) -> anyhow::Result<Self> {
+        let mut builder = endpoint::QuicTransportConfig::builder();
+        if let Some(ms) = config.keep_alive_interval_ms {
+            let ms = u64::try_from(ms)
+                .ok()
+                .filter(|ms| *ms > 0)
+                .ok_or_else(|| anyhow::anyhow!("keepAliveIntervalMs must be greater than 0"))?;
+            builder = builder.keep_alive_interval(std::time::Duration::from_millis(ms));
+        }
+        Ok(builder.build())
+    }
+}
+
 /// A mutable handle to an endpoint builder.
 ///
 /// Mirrors the uniffi `EndpointBuilder`. A "preset" in JS is simply any
@@ -188,6 +215,14 @@ impl EndpointBuilder {
     #[napi]
     pub fn key_exchange(&self, key_exchange: KeyExchange) {
         *self.key_exchange.lock().unwrap() = key_exchange;
+    }
+
+    /// Set the QUIC transport settings, replacing any set before.
+    #[napi]
+    pub fn transport_config(&self, config: QuicTransportConfig) -> Result<()> {
+        let config = config.try_into()?;
+        self.map(|b| b.transport_config(config));
+        Ok(())
     }
 
     /// Bind the endpoint.
@@ -359,6 +394,8 @@ pub struct EndpointOptions {
     pub min_relay_protocol_version: Option<RelayProtocolVersion>,
     /// TLS key exchange. Defaults to `PreferPostQuantum`.
     pub key_exchange: Option<KeyExchange>,
+    /// QUIC transport settings. Defaults to whatever the preset configures.
+    pub transport_config: Option<QuicTransportConfig>,
 }
 
 /// An iroh endpoint.
@@ -409,6 +446,9 @@ impl Endpoint {
         }
         if let Some(key_exchange) = options.key_exchange {
             wrapper.key_exchange(key_exchange);
+        }
+        if let Some(config) = options.transport_config {
+            wrapper.transport_config(config)?;
         }
 
         wrapper.bind().await
